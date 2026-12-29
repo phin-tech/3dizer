@@ -4,10 +4,12 @@
     connectEvents,
     createJob,
     deleteJob,
+    exportPixelToGodot,
     exportToGodot,
     getJob,
     getSystem,
     listJobs,
+    renderPixelSheet,
     resumeJob,
   } from './lib/api';
   import type {
@@ -15,6 +17,7 @@
     JobParams,
     JobSummary,
     LandmarksPayload,
+    PixelRenderParams,
     SystemInfo,
   } from './lib/types';
   import TopBar from './components/TopBar.svelte';
@@ -42,6 +45,7 @@
   let editedLandmarks = $state<LandmarksPayload | null>(null);
   let activeLandmarkBone = $state<string | null>(null);
   let showLandmarksInViewport = $state(false);
+  let pixelSwitchSignal = $state(0);
 
   // Elapsed timer for active running job
   let nowTick = $state(Date.now());
@@ -240,6 +244,44 @@
     }
   }
 
+  async function handleRenderPixel(params: PixelRenderParams) {
+    if (!selectedRunId) return;
+    busyAction = 'pixel';
+    try {
+      const updated = await renderPixelSheet(selectedRunId, params);
+      upsertJob(updated);
+      if (selectedDetail && selectedDetail.run_id === updated.run_id) {
+        selectedDetail = { ...selectedDetail, ...updated };
+      }
+      if (updated.urls?.pixel_diffuse && updated.pixel) {
+        pixelSwitchSignal += 1;
+      }
+      showToast('Pixel sheet rendered');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Pixel render failed', 'err');
+    } finally {
+      busyAction = null;
+    }
+  }
+
+  async function handleExportPixelGodot(
+    destDir: string,
+  ): Promise<{ ok: boolean; files?: string[]; message: string }> {
+    if (!selectedRunId) return { ok: false, message: 'No run selected' };
+    busyAction = 'pixel_export';
+    try {
+      const res = await exportPixelToGodot(selectedRunId, destDir);
+      showToast(`Sent pixel pack to ${res.dest_dir}`);
+      return { ok: true, files: res.files, message: 'Exported' };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Pixel export failed';
+      showToast(message, 'err');
+      return { ok: false, message };
+    } finally {
+      busyAction = null;
+    }
+  }
+
   async function handleDelete(runId: string) {
     busyAction = 'delete';
     try {
@@ -293,7 +335,13 @@
         connected = isUp;
       },
       onJobUpdated: (job) => {
+        const prev = jobs.find((j) => j.run_id === job.run_id);
+        const hadPixel = Boolean(prev?.urls?.pixel_diffuse && prev?.pixel);
+        const hasPixelNow = Boolean(job.urls?.pixel_diffuse && job.pixel);
         upsertJob(job);
+        if (job.run_id === selectedRunId && !hadPixel && hasPixelNow) {
+          pixelSwitchSignal += 1;
+        }
         // Refresh full detail (landmarks + report) when the active job finishes or changes stage.
         if (job.run_id === selectedRunId && (job.status === 'completed' || job.status === 'failed')) {
           void loadDetail(job.run_id);
@@ -412,6 +460,7 @@
         landmarks={editedLandmarks}
         showLandmarks={showLandmarksInViewport}
         {activeLandmarkBone}
+        {pixelSwitchSignal}
       />
       <PipelineStrip
         job={selectedJob}
@@ -430,6 +479,8 @@
       {busyAction}
       onResume={handleResume}
       onExportGodot={handleExportGodot}
+      onRenderPixel={handleRenderPixel}
+      onExportPixelGodot={handleExportPixelGodot}
       onDelete={handleDelete}
       onLandmarksChange={(next) => (editedLandmarks = next)}
       onSelectLandmarkBone={(bone) => (activeLandmarkBone = bone)}

@@ -114,6 +114,28 @@ Or configure `[runpod]` (`endpoint_id`, `api_key`, `timeout_s`) in `~/.config/3d
 3dize --resume <run-id> --from retopo --preset mobile -o ./res/boss_mobile.glb
 ```
 
+### *Dead Cells*-Style 2D Pixel Spritesheets + 2D Normal Maps (`3dize pixel`)
+Turn any rigged or static `3dizer` run into grid-locked, OKLab palette-quantized 2D pixel spritesheets with matching Godot 4 `CanvasTexture` 2D normal/specular maps (`PointLight2D` dynamic torch lighting), a `SpriteFrames` `.tres`, and a zero-config `<name>_sprite.tscn` scene (~1.5s locally on Mac mini, $0 cloud GPU cost):
+```bash
+# Side-scroller (0° tilt, 2 dirs) or custom camera tilt (0°–75°) with procedural starter animations:
+3dize pixel <run-id> \
+  --size 64 \
+  --view side \
+  --palette dead-cells-32 \
+  --export-dir ./res/sprites/knight/
+
+# Custom 30° isometric/RPG tilt across 8 compass directions:
+3dize pixel <run-id> \
+  --size 64 \
+  --view custom --pitch 30 \
+  --dirs 8 \
+  --anims idle,walk,run,jump,slash,hurt \
+  --palette endesga-32 \
+  --dither bayer2 \
+  --export-dir ./res/sprites/knight_iso/
+```
+*(Also available interactively in the web workbench with a `0°–75°` tilt slider, 8-way compass selector, and live mouse-controlled 2D torch lighting preview — see [DESIGN_PIXEL.md](DESIGN_PIXEL.md).)*
+
 ---
 
 ## Running Tests

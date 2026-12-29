@@ -179,6 +179,72 @@ def build_stage_command(
     raise ValueError(f"Unknown pipeline stage: {stage}")
 
 
+def build_pixel_command(
+    *,
+    input_glb: Path,
+    out_dir: Path,
+    asset_name: str | None = None,
+    size: int = 64,
+    view: str = "topdown",
+    pitch: float | None = None,
+    dirs: int | None = None,
+    anims: str | None = None,
+    fps: float = 10.0,
+    palette: str = "dead-cells-32",
+    outline: str = "selective",
+    dither: str = "none",
+    bands: int = 3,
+    inflate: str | None = None,
+    anim_glb: str | None = None,
+    export_dir: str | None = None,
+    blender_bin: str | None = None,
+    python_bin: str | None = None,
+) -> list[str]:
+    """Build the subprocess command for Stage 6 (``06_pixel_sprites.py``)."""
+    py = python_bin or sys.executable
+    scripts = paths.scripts_dir()
+    blender = blender_bin or paths.find_blender() or "/opt/homebrew/bin/blender"
+    cmd = [
+        py,
+        str(scripts / "06_pixel_sprites.py"),
+        "--input",
+        str(input_glb),
+        "--out-dir",
+        str(out_dir),
+        "--size",
+        str(int(size)),
+        "--view",
+        str(view),
+        "--fps",
+        str(float(fps)),
+        "--palette",
+        str(palette),
+        "--outline",
+        str(outline),
+        "--dither",
+        str(dither),
+        "--bands",
+        str(int(bands)),
+        "--inflate",
+        str(inflate) if inflate not in (None, "") else "auto",
+        "--blender-bin",
+        blender,
+    ]
+    if asset_name:
+        cmd.extend(["--asset-name", str(asset_name)])
+    if pitch is not None:
+        cmd.extend(["--pitch", str(float(pitch))])
+    if dirs is not None:
+        cmd.extend(["--dirs", str(int(dirs))])
+    if anims:
+        cmd.extend(["--anims", str(anims)])
+    if anim_glb:
+        cmd.extend(["--anim-glb", str(anim_glb)])
+    if export_dir:
+        cmd.extend(["--export-dir", str(export_dir)])
+    return cmd
+
+
 def _stage_compute_map(cfg: cfg_mod.ResolvedConfig) -> dict[str, str]:
     return {
         "prep": "mac",
@@ -401,6 +467,83 @@ def _cmd_modal(argv: Sequence[str]) -> int:
     return 0 if res["configured"] else 1
 
 
+def _cmd_pixel(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="3dize pixel",
+        description="Render a run_id or .glb into 2D pixel-art spritesheets, normal maps, and Godot 4 resources.",
+    )
+    parser.add_argument("target", help="Existing run_id (or unique prefix) OR path to a .glb file")
+    parser.add_argument("--out-dir", default=None, help="Output directory (defaults to <run_dir>/06_pixel or ./pixel_<stem>)")
+    parser.add_argument("--asset-name", default=None, help="Filename prefix for exported sheets")
+    parser.add_argument("--size", type=int, default=64, help="Pixel cell size (default: 64)")
+    parser.add_argument("--view", choices=cfg_mod.VALID_PIXEL_VIEWS, default="topdown")
+    parser.add_argument("--pitch", type=float, default=None, help="Camera tilt in degrees (0..75)")
+    parser.add_argument("--dirs", type=int, choices=(1, 2, 4, 8), default=None)
+    parser.add_argument("--anims", default=None, help="Comma-separated animation names (e.g. idle,walk,run,slash)")
+    parser.add_argument("--fps", type=float, default=10.0)
+    parser.add_argument("--palette", default="dead-cells-32")
+    parser.add_argument("--outline", choices=cfg_mod.VALID_PIXEL_OUTLINES, default="selective")
+    parser.add_argument("--dither", choices=cfg_mod.VALID_PIXEL_DITHERS, default="none")
+    parser.add_argument("--bands", type=int, default=3)
+    parser.add_argument("--inflate", default="auto")
+    parser.add_argument("--anim-glb", default=None)
+    parser.add_argument("--export-dir", default=None)
+    ns = parser.parse_args(argv)
+
+    target_path = Path(ns.target).expanduser()
+    asset_name = ns.asset_name
+    if target_path.is_file():
+        input_glb = target_path.resolve()
+        out_dir = Path(ns.out_dir).expanduser().resolve() if ns.out_dir else (Path.cwd() / f"pixel_{input_glb.stem}").resolve()
+        if not asset_name:
+            asset_name = input_glb.stem
+    else:
+        try:
+            run_dir = manifest_mod.find_run(ns.target)
+        except Exception as exc:
+            print(f"[3dize pixel] ERROR: {exc}", file=sys.stderr)
+            return 1
+        rm = manifest_mod.RunManifest.load(run_dir)
+        input_glb = None
+        for rel in ("05_package/final.glb", "04_rig/rigged.glb", "03_game_mesh/low.glb"):
+            cand = run_dir / rel
+            if cand.is_file():
+                input_glb = cand
+                break
+        if input_glb is None:
+            print(f"[3dize pixel] ERROR: No GLB artifact found inside run '{rm.run_id}'", file=sys.stderr)
+            return 1
+        out_dir = Path(ns.out_dir).expanduser().resolve() if ns.out_dir else (run_dir / "06_pixel").resolve()
+        if not asset_name:
+            asset_name = str(rm.data.get("asset_name") or input_glb.stem)
+
+    cmd = build_pixel_command(
+        input_glb=input_glb,
+        out_dir=out_dir,
+        asset_name=asset_name,
+        size=ns.size,
+        view=ns.view,
+        pitch=ns.pitch,
+        dirs=ns.dirs,
+        anims=ns.anims,
+        fps=ns.fps,
+        palette=ns.palette,
+        outline=ns.outline,
+        dither=ns.dither,
+        bands=ns.bands,
+        inflate=ns.inflate,
+        anim_glb=ns.anim_glb,
+        export_dir=ns.export_dir,
+    )
+    env = dict(os.environ)
+    env["THREEDIZER_HOME"] = str(paths.resolve_data_dir(create=True))
+    env["PYTHONPATH"] = str(paths.repo_root()) + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+    )
+    proc = subprocess.run(cmd, env=env, check=False)
+    return proc.returncode
+
+
 def _cmd_runs(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="3dize runs", description="List recent 3dizer runs.")
     parser.add_argument("--limit", type=int, default=20)
@@ -584,6 +727,19 @@ def build_pipeline_parser() -> argparse.ArgumentParser:
     parser.add_argument("--collision", choices=cfg_mod.VALID_COLLISIONS, default=None, help="Godot collision proxy suffix")
     parser.add_argument("--no-preview", action="store_true", default=None, help="Skip rendering 2x2 preview.png")
     parser.add_argument("--force-rembg", action="store_true", default=None, help="Re-run background removal even if image has alpha")
+    parser.add_argument("--pixel", action="store_true", default=False, help="Also render Stage 6 2D pixel spritesheets after packaging")
+    parser.add_argument("--pixel-size", type=int, default=64, help="Stage 6 pixel cell size (default: 64)")
+    parser.add_argument("--pixel-view", choices=cfg_mod.VALID_PIXEL_VIEWS, default="topdown")
+    parser.add_argument("--pixel-pitch", type=float, default=None)
+    parser.add_argument("--pixel-dirs", type=int, choices=(1, 2, 4, 8), default=None)
+    parser.add_argument("--pixel-anims", default=None)
+    parser.add_argument("--pixel-fps", type=float, default=10.0)
+    parser.add_argument("--pixel-palette", default="dead-cells-32")
+    parser.add_argument("--pixel-outline", choices=cfg_mod.VALID_PIXEL_OUTLINES, default="selective")
+    parser.add_argument("--pixel-dither", choices=cfg_mod.VALID_PIXEL_DITHERS, default="none")
+    parser.add_argument("--pixel-bands", type=int, default=3)
+    parser.add_argument("--pixel-inflate", default="auto")
+    parser.add_argument("--pixel-anim-glb", default=None)
     return parser
 
 
@@ -606,6 +762,8 @@ def cli_main(argv: Sequence[str] | None = None) -> int:
             return _cmd_serve(args[1:])
         if head == "service":
             return _cmd_service(args[1:])
+        if head == "pixel":
+            return _cmd_pixel(args[1:])
 
     parser = build_pipeline_parser()
     ns = parser.parse_args(args)
@@ -647,13 +805,41 @@ def cli_main(argv: Sequence[str] | None = None) -> int:
             prev_rig = prev.data.get("params", {}).get("rig")
             if prev_rig and prev_rig != "none":
                 cfg.rig = str(prev_rig)
-        run_pipeline(
+        rm = run_pipeline(
             cfg,
             input_path=Path(ns.image) if ns.image else None,
             output_path=Path(ns.out),
             resume=ns.resume,
             from_stage=ns.from_stage,
         )
+        if ns.pixel:
+            final_glb = rm.run_dir / "05_package" / "final.glb"
+            src_glb = final_glb if final_glb.is_file() else Path(ns.out).expanduser().resolve()
+            px_cmd = build_pixel_command(
+                input_glb=src_glb,
+                out_dir=rm.run_dir / "06_pixel",
+                asset_name=str(rm.data.get("asset_name") or Path(ns.out).stem),
+                size=ns.pixel_size,
+                view=ns.pixel_view,
+                pitch=ns.pixel_pitch,
+                dirs=ns.pixel_dirs,
+                anims=ns.pixel_anims,
+                fps=ns.pixel_fps,
+                palette=ns.pixel_palette,
+                outline=ns.pixel_outline,
+                dither=ns.pixel_dither,
+                bands=ns.pixel_bands,
+                inflate=ns.pixel_inflate,
+                anim_glb=ns.pixel_anim_glb,
+            )
+            env = dict(os.environ)
+            env["THREEDIZER_HOME"] = str(paths.resolve_data_dir(create=True))
+            env["PYTHONPATH"] = str(paths.repo_root()) + (
+                os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+            )
+            proc = subprocess.run(px_cmd, env=env, check=False)
+            if proc.returncode != 0:
+                return proc.returncode
     except Exception as exc:
         print(f"[3dize] ERROR: {exc}", file=sys.stderr)
         return 1

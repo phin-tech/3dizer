@@ -6,6 +6,7 @@
   import type { JobSummary, LandmarksPayload, ShadingMode, ViewportVariant } from '../lib/types';
   import { formatTimecode } from '../lib/format';
   import Icon from './Icon.svelte';
+  import PixelPreview2D from './PixelPreview2D.svelte';
 
   const VARIANT_ITEMS: Array<{ key: ViewportVariant; label: string; isImage?: boolean }> = [
     { key: 'final_glb', label: 'Final Godot GLB' },
@@ -14,6 +15,7 @@
     { key: 'high_glb', label: 'Raw high-poly' },
     { key: 'preview', label: '2x2 sheet', isImage: true },
     { key: 'rgba', label: 'Cutout RGBA', isImage: true },
+    { key: 'pixel_2d', label: '2D pixel', isImage: true },
   ];
 
   const SHADING_ITEMS: Array<{ key: ShadingMode; label: string }> = [
@@ -31,11 +33,13 @@
     landmarks,
     showLandmarks,
     activeLandmarkBone,
+    pixelSwitchSignal = 0,
   }: {
     job: JobSummary | null;
     landmarks: LandmarksPayload | null;
     showLandmarks: boolean;
     activeLandmarkBone: string | null;
+    pixelSwitchSignal?: number;
   } = $props();
 
   let containerEl: HTMLDivElement | undefined = $state();
@@ -61,6 +65,7 @@
 
   // Track which job/url we last loaded to avoid duplicate fetches.
   let lastJobId = $state<string | null>(null);
+  let lastPixelSwitchSignal = 0;
   let loadedUrl = $state<string | null>(null);
 
   // Non-reactive Three.js scene references
@@ -105,6 +110,8 @@
         return j.urls.preview || null;
       case 'rgba':
         return j.urls.rgba || j.urls.input || null;
+      case 'pixel_2d':
+        return j.urls.pixel_diffuse && j.pixel ? j.urls.pixel_diffuse : null;
     }
   }
 
@@ -120,7 +127,9 @@
   }
 
   const activeUrl = $derived(urlForVariant(job, variant));
-  const isImageMode = $derived(variant === 'preview' || variant === 'rgba');
+  const isImageMode = $derived(
+    variant === 'preview' || variant === 'rgba' || variant === 'pixel_2d',
+  );
 
   function isColliderNodeName(name: string): boolean {
     const lower = name.toLowerCase();
@@ -804,6 +813,16 @@
     }
   });
 
+  // Auto-switch to 2D pixel preview whenever a pixel render newly completes.
+  $effect(() => {
+    if (pixelSwitchSignal > lastPixelSwitchSignal) {
+      lastPixelSwitchSignal = pixelSwitchSignal;
+      if (job?.urls?.pixel_diffuse && job?.pixel) {
+        variant = 'pixel_2d';
+      }
+    }
+  });
+
   // Load GLB when activeUrl changes (and not an image mode).
   $effect(() => {
     if (!renderer || !scene) return;
@@ -861,6 +880,7 @@
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
 
       const key = ev.key.toLowerCase();
+      if (isImageMode) return;
       if (key === 'w') {
         ev.preventDefault();
         showWireframe = !showWireframe;
@@ -873,7 +893,7 @@
       } else if (key === 'r') {
         ev.preventDefault();
         resetCamera();
-      } else if (ev.code === 'Space' && clipNames.length > 0 && !isImageMode) {
+      } else if (ev.code === 'Space' && clipNames.length > 0) {
         ev.preventDefault();
         togglePlay();
       }
@@ -888,8 +908,10 @@
   <!-- WebGL mount container (kept mounted so context isn't destroyed when viewing 2D sheet) -->
   <div class="canvas-wrap" class:is-hidden={isImageMode} bind:this={containerEl}></div>
 
-  <!-- 2D image modes (2x2 contact sheet / Cutout RGBA) -->
-  {#if isImageMode && activeUrl}
+  <!-- 2D image modes (2x2 contact sheet / Cutout RGBA / 2D pixel torch preview) -->
+  {#if variant === 'pixel_2d' && job?.urls?.pixel_diffuse && job?.pixel}
+    <PixelPreview2D {job} />
+  {:else if isImageMode && activeUrl}
     <div class="image-stage">
       <img src={activeUrl} alt={variant === 'preview' ? '2x2 preview contact sheet' : 'Cutout RGBA'} class="thumb-outline" />
     </div>

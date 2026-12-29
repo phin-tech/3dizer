@@ -62,10 +62,26 @@ ARTIFACT_RELPATHS: dict[str, str] = {
     "orm.png": "03_game_mesh/textures/orm.png",
     "landmarks.json": "04_rig/landmarks.json",
     "report.json": "05_package/report.json",
+    "pixel_meta.json": "06_pixel/pixel_meta.json",
+    "palette.hex": "06_pixel/palette.hex",
     "job.log": "job.log",
 }
 
-ALLOWED_ARTIFACTS: frozenset[str] = frozenset(ARTIFACT_RELPATHS.keys()) | {"input"}
+PIXEL_ARTIFACT_SUFFIXES: dict[str, str] = {
+    "pixel_diffuse.png": "_diffuse.png",
+    "pixel_normal.png": "_normal.png",
+    "pixel_specular.png": "_specular.png",
+    "pixel_frames.tres": "_frames.tres",
+    "pixel_sprite.tscn": "_sprite.tscn",
+    "pixel_aseprite.json": "_aseprite.json",
+    "pixel_bundle.zip": "_pixel_bundle.zip",
+}
+
+ALLOWED_ARTIFACTS: frozenset[str] = (
+    frozenset(ARTIFACT_RELPATHS.keys())
+    | frozenset(PIXEL_ARTIFACT_SUFFIXES.keys())
+    | {"input"}
+)
 
 # Mapping from JobSummary.urls key -> artifact_name in /api/jobs/<run_id>/files/<artifact_name>
 SUMMARY_URL_ARTIFACTS: dict[str, str] = {
@@ -81,6 +97,13 @@ SUMMARY_URL_ARTIFACTS: dict[str, str] = {
     "orm": "orm.png",
     "landmarks": "landmarks.json",
     "report": "report.json",
+    "pixel_diffuse": "pixel_diffuse.png",
+    "pixel_normal": "pixel_normal.png",
+    "pixel_specular": "pixel_specular.png",
+    "pixel_tres": "pixel_frames.tres",
+    "pixel_tscn": "pixel_sprite.tscn",
+    "pixel_aseprite": "pixel_aseprite.json",
+    "pixel_meta": "pixel_meta.json",
 }
 
 
@@ -99,6 +122,45 @@ def resolve_artifact_path(run_dir: Path, manifest_data: dict[str, Any], artifact
                 return cand
         fallback = run_dir / "01_prep" / "input_raw.png"
         return fallback if fallback.is_file() else None
+
+    if artifact_name in PIXEL_ARTIFACT_SUFFIXES:
+        suffix = PIXEL_ARTIFACT_SUFFIXES[artifact_name]
+        pixel_dir = (run_dir / "06_pixel").resolve()
+        try:
+            pixel_dir.relative_to(run_dir.resolve())
+        except ValueError:
+            return None
+        if not pixel_dir.is_dir():
+            return None
+
+        meta = _read_json_if_exists(pixel_dir / "pixel_meta.json")
+        candidates: list[str] = []
+        if meta and isinstance(meta.get("asset_name"), str) and meta["asset_name"].strip():
+            candidates.append(meta["asset_name"].strip())
+        if isinstance(manifest_data.get("asset_name"), str) and manifest_data["asset_name"].strip():
+            an = manifest_data["asset_name"].strip()
+            if an not in candidates:
+                candidates.append(an)
+        for cname in candidates:
+            cand = (pixel_dir / f"{cname}{suffix}").resolve()
+            try:
+                cand.relative_to(run_dir.resolve())
+            except ValueError:
+                continue
+            if cand.is_file():
+                return cand
+        matches = sorted(
+            (p.resolve() for p in pixel_dir.glob(f"*{suffix}") if p.is_file()),
+            key=lambda p: p.stat().st_mtime_ns,
+            reverse=True,
+        )
+        for cand in matches:
+            try:
+                cand.relative_to(run_dir.resolve())
+            except ValueError:
+                continue
+            return cand
+        return None
 
     rel = ARTIFACT_RELPATHS[artifact_name]
     cand = (run_dir / rel).resolve()
@@ -236,9 +298,16 @@ def build_job_summary(
         if urls.get("final_glb") is not None
         else None
     )
+    pixel_bundle_path = resolve_artifact_path(run_dir, manifest_data, "pixel_bundle.zip")
+    urls["pixel_bundle"] = (
+        f"/api/jobs/{run_id}/files/pixel_bundle.zip?download=1"
+        if pixel_bundle_path is not None
+        else None
+    )
 
     report_path = run_dir / "05_package" / "report.json"
     report = _read_json_if_exists(report_path)
+    pixel_meta = _read_json_if_exists(run_dir / "06_pixel" / "pixel_meta.json")
 
     summary: dict[str, Any] = {
         "run_id": run_id,
@@ -254,6 +323,7 @@ def build_job_summary(
         "compute": dict(manifest_data.get("compute") or {}),
         "stages": stages_out,
         "report": report,
+        "pixel": pixel_meta,
         "urls": urls,
     }
 
@@ -293,11 +363,13 @@ def _reset_stages_for_resume(run_manifest: manifest_mod.RunManifest, from_stage:
 class _QueuedTask:
     run_id: str
     run_dir: Path
-    cfg: cfg_mod.ResolvedConfig
-    output_path: Path
+    cfg: cfg_mod.ResolvedConfig | None
+    output_path: Path | None
     from_stage: str
     is_resume: bool
     generation: int
+    task_kind: str = "pipeline"
+    pixel_params: dict[str, Any] | None = None
 
 
 class JobQueue:
@@ -535,15 +607,102 @@ class JobQueue:
         self._broker.publish("job_updated", summary)
         return summary
 
+    def enqueue_pixel_job(
+        self,
+        run_id: str,
+        pixel_params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        run_dir = manifest_mod.find_run(run_id)
+        run_manifest = manifest_mod.RunManifest.load(run_dir)
+        params = dict(pixel_params or {})
+
+        view = str(params.get("view") or "topdown").strip().lower()
+        if view not in cfg_mod.VALID_PIXEL_VIEWS:
+            raise ValueError(f"Invalid pixel view '{view}'. Expected one of {cfg_mod.VALID_PIXEL_VIEWS}")
+        outline = str(params.get("outline") or "selective").strip().lower()
+        if outline not in cfg_mod.VALID_PIXEL_OUTLINES:
+            raise ValueError(f"Invalid pixel outline '{outline}'. Expected one of {cfg_mod.VALID_PIXEL_OUTLINES}")
+        dither = str(params.get("dither") or "none").strip().lower()
+        if dither not in cfg_mod.VALID_PIXEL_DITHERS:
+            raise ValueError(f"Invalid pixel dither '{dither}'. Expected one of {cfg_mod.VALID_PIXEL_DITHERS}")
+
+        size = int(params.get("size") or 64)
+        if size < 16 or size > 256:
+            raise ValueError(f"Pixel size must be between 16 and 256, got {size}")
+
+        dirs_val = params.get("dirs")
+        dirs: int | None = int(dirs_val) if dirs_val not in (None, "") else None
+        if dirs is not None and dirs not in (1, 2, 4, 8):
+            raise ValueError(f"Pixel dirs must be one of 1, 2, 4, 8, got {dirs}")
+
+        pitch_val = params.get("pitch")
+        pitch: float | None = float(pitch_val) if pitch_val not in (None, "") else None
+        if pitch is not None and (pitch < 0.0 or pitch > 75.0):
+            raise ValueError(f"Pixel pitch must be between 0 and 75 degrees, got {pitch}")
+
+        raw_anims = params.get("anims")
+        if isinstance(raw_anims, list):
+            anims_str = ",".join(str(x).strip() for x in raw_anims if str(x).strip()) or None
+        elif isinstance(raw_anims, str) and raw_anims.strip():
+            anims_str = raw_anims.strip()
+        else:
+            anims_str = None
+
+        src_glb: Path | None = None
+        for cand_name in ("final.glb", "rigged.glb", "low.glb"):
+            resolved = resolve_artifact_path(run_dir, run_manifest.data, cand_name)
+            if resolved is not None:
+                src_glb = resolved
+                break
+        if src_glb is None:
+            raise FileNotFoundError("No GLB artifact found to render pixel sprites from")
+
+        normalized_pixel: dict[str, Any] = {
+            "input_glb": str(src_glb),
+            "asset_name": str(params.get("asset_name") or run_manifest.data.get("asset_name") or "asset"),
+            "size": size,
+            "view": view,
+            "pitch": pitch,
+            "dirs": dirs,
+            "anims": anims_str,
+            "fps": float(params.get("fps") or 10.0),
+            "palette": str(params.get("palette") or "dead-cells-32"),
+            "outline": outline,
+            "dither": dither,
+            "bands": int(params.get("bands") or 3),
+            "inflate": str(params.get("inflate")) if params.get("inflate") not in (None, "") else "auto",
+            "anim_glb": str(params["anim_glb"]) if params.get("anim_glb") else None,
+        }
+
+        run_manifest.data["queue_state"] = "queued"
+        run_manifest.data["error"] = None
+        run_manifest.save()
+
+        self._enqueue_task(
+            run_id=run_manifest.run_id,
+            run_dir=run_manifest.run_dir,
+            cfg=None,
+            output_path=None,
+            from_stage="pixel",
+            is_resume=False,
+            task_kind="pixel",
+            pixel_params=normalized_pixel,
+        )
+        summary = self.get_job_summary(run_manifest.run_id, include_detail=False)
+        self._broker.publish("job_updated", summary)
+        return summary
+
     def _enqueue_task(
         self,
         *,
         run_id: str,
         run_dir: Path,
-        cfg: cfg_mod.ResolvedConfig,
-        output_path: Path,
+        cfg: cfg_mod.ResolvedConfig | None,
+        output_path: Path | None,
         from_stage: str,
         is_resume: bool,
+        task_kind: str = "pipeline",
+        pixel_params: dict[str, Any] | None = None,
     ) -> None:
         self.start()
         with self._lock:
@@ -561,6 +720,8 @@ class JobQueue:
                 from_stage=from_stage,
                 is_resume=is_resume,
                 generation=gen,
+                task_kind=task_kind,
+                pixel_params=pixel_params,
             )
         self._tasks.put(task)
 
@@ -774,10 +935,71 @@ class JobQueue:
         run_manifest.save()
         _publish_current(run_manifest)
 
+        if task.task_kind == "pixel":
+            pp = task.pixel_params or {}
+            out_dir = task.run_dir / "06_pixel"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            cmd = runner_mod.build_pixel_command(
+                input_glb=Path(str(pp["input_glb"])),
+                out_dir=out_dir,
+                asset_name=str(pp.get("asset_name") or run_manifest.data.get("asset_name") or "asset"),
+                size=int(pp.get("size") or 64),
+                view=str(pp.get("view") or "topdown"),
+                pitch=pp.get("pitch"),
+                dirs=pp.get("dirs"),
+                anims=pp.get("anims"),
+                fps=float(pp.get("fps") or 10.0),
+                palette=str(pp.get("palette") or "dead-cells-32"),
+                outline=str(pp.get("outline") or "selective"),
+                dither=str(pp.get("dither") or "none"),
+                bands=int(pp.get("bands") or 3),
+                inflate=pp.get("inflate"),
+                anim_glb=pp.get("anim_glb"),
+            )
+            child_env = dict(os.environ)
+            child_env["THREEDIZER_HOME"] = str(paths.resolve_data_dir(create=True))
+            child_env["PYTHONPATH"] = str(paths.repo_root()) + (
+                os.pathsep + child_env["PYTHONPATH"] if child_env.get("PYTHONPATH") else ""
+            )
+            _append_log(f"[3dize] [pixel] {' '.join(cmd)}", stage="pixel")
+            try:
+                proc = _streaming_runner(cmd, env=child_env, check=False)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"Pixel render exited with code {proc.returncode}")
+                with self._lock:
+                    final_state = "cancelled" if rid in self._cancelled_ids else "completed"
+                    self._runtime_states[rid] = final_state
+                    self._runtime_errors[rid] = None
+                run_manifest.data["queue_state"] = final_state
+                run_manifest.data["error"] = None
+                run_manifest.save()
+                _publish_current(run_manifest)
+            except runner_mod.JobCancelledError:
+                with self._lock:
+                    self._runtime_states[rid] = "cancelled"
+                    self._runtime_errors[rid] = None
+                run_manifest.data["queue_state"] = "cancelled"
+                run_manifest.data["error"] = None
+                run_manifest.save()
+                _append_log("[3dize] pixel job cancelled", stage="pixel")
+                _publish_current(run_manifest)
+            except Exception as exc:
+                err = str(exc)
+                with self._lock:
+                    self._runtime_states[rid] = "failed"
+                    self._runtime_errors[rid] = err
+                run_manifest.data["queue_state"] = "failed"
+                run_manifest.data["error"] = err
+                run_manifest.save()
+                _append_log(f"[3dize] ERROR: {err}", stage="pixel")
+                _publish_current(run_manifest)
+            return
+
         if task.is_resume:
             _append_log(f"[3dize] --- resuming from stage '{task.from_stage}' ---")
 
         try:
+            assert task.cfg is not None and task.output_path is not None
             runner_mod.run_pipeline(
                 task.cfg,
                 output_path=task.output_path,

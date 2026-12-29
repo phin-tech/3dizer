@@ -128,6 +128,64 @@ export interface JobReport {
   errors?: string[];
 }
 
+export interface PixelFrameRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PixelClipInfo {
+  name: string;
+  clip: string;
+  direction: string;
+  yaw_deg?: number;
+  loop: boolean;
+  fps: number;
+  row?: number;
+  frames: PixelFrameRect[];
+}
+
+export interface PixelMeta {
+  asset_name: string;
+  cell_w: number;
+  cell_h: number;
+  cols: number;
+  rows: number;
+  atlas_w: number;
+  atlas_h: number;
+  view: string;
+  pitch_deg: number;
+  dirs_count: number;
+  directions: string[];
+  fps: number;
+  palette: string;
+  outline: string;
+  dither: string;
+  pivot_px: [number, number];
+  ortho_scale: number;
+  default_animation: string;
+  clips: PixelClipInfo[];
+}
+
+export interface PixelRenderParams {
+  size: number;
+  view: string;
+  pitch: number;
+  dirs: number;
+  palette: string;
+  outline: string;
+  dither: string;
+  anims: string[];
+  fps: number;
+}
+
+export interface PixelExportResponse {
+  ok: boolean;
+  dest_dir: string;
+  files?: string[];
+}
+
 export interface JobUrls {
   input?: string | null;
   rgba?: string | null;
@@ -140,6 +198,13 @@ export interface JobUrls {
   preview?: string | null;
   report?: string | null;
   landmarks?: string | null;
+  pixel_diffuse?: string | null;
+  pixel_normal?: string | null;
+  pixel_specular?: string | null;
+  pixel_tres?: string | null;
+  pixel_tscn?: string | null;
+  pixel_meta?: string | null;
+  pixel_bundle?: string | null;
 }
 
 export interface JobSummary {
@@ -157,6 +222,7 @@ export interface JobSummary {
   compute?: Record<string, string>;
   stages: Partial<Record<PipelineStageKey, StageState>>;
   report?: JobReport | null;
+  pixel?: PixelMeta | null;
   urls: JobUrls;
 }
 
@@ -199,7 +265,14 @@ export interface ExportResponse {
   bytes?: number;
 }
 
-export type ViewportVariant = 'final_glb' | 'rigged_glb' | 'low_glb' | 'high_glb' | 'preview' | 'rgba';
+export type ViewportVariant =
+  | 'final_glb'
+  | 'rigged_glb'
+  | 'low_glb'
+  | 'high_glb'
+  | 'preview'
+  | 'rgba'
+  | 'pixel_2d';
 
 export type ShadingMode = 'pbr' | 'basecolor' | 'normal' | 'ao' | 'roughness' | 'metallic' | 'clay';
 

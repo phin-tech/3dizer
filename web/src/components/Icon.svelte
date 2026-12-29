@@ -26,7 +26,13 @@
     | 'sliders'
     | 'image'
     | 'layers'
-    | 'cpu';
+    | 'cpu'
+    | 'grid'
+    | 'sun'
+    | 'film'
+    | 'crosshair'
+    | 'step-back'
+    | 'step-forward';
 
   let {
     name,
@@ -141,5 +147,23 @@
   {:else if name === 'cpu'}
     <rect x="6" y="6" width="12" height="12" rx="2" />
     <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+  {:else if name === 'grid'}
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+  {:else if name === 'sun'}
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+  {:else if name === 'film'}
+    <rect x="2" y="2" width="20" height="20" rx="2" />
+    <path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5" />
+  {:else if name === 'crosshair'}
+    <circle cx="12" cy="12" r="8" />
+    <path d="M22 12h-4M6 12H2M12 6V2M12 22v-4" />
+  {:else if name === 'step-back'}
+    <polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none" />
+    <line x1="5" y1="19" x2="5" y2="5" />
+  {:else if name === 'step-forward'}
+    <polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none" />
+    <line x1="19" y1="5" x2="19" y2="19" />
   {/if}
 </svg>

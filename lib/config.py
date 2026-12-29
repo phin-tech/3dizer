@@ -28,6 +28,9 @@ VALID_RIGS = ("none", "humanoid", "quadruped", "auto")
 VALID_RIGGERS = ("auto", "template", "unirig")
 VALID_COLLISIONS = ("none", "convex", "trimesh")
 VALID_NORMAL_FORMATS = ("opengl", "directx")
+VALID_PIXEL_VIEWS = ("side", "iso", "topdown", "tactics", "custom")
+VALID_PIXEL_OUTLINES = ("selective", "black", "none")
+VALID_PIXEL_DITHERS = ("none", "bayer2", "bayer4")
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -117,6 +120,19 @@ class ResolvedConfig:
     collision: str = "none"
     no_preview: bool = False
     force_rembg: bool = False
+    pixel: bool = False
+    pixel_size: int = 64
+    pixel_view: str = "topdown"
+    pixel_pitch: float | None = None
+    pixel_dirs: int | None = None
+    pixel_anims: str | None = None
+    pixel_fps: float = 10.0
+    pixel_palette: str = "dead-cells-32"
+    pixel_outline: str = "selective"
+    pixel_dither: str = "none"
+    pixel_bands: int = 3
+    pixel_inflate: str | None = None
+    pixel_anim_glb: str | None = None
     default_preset: str = "indie"
     default_backend: str = "hunyuan"
     default_compute: str = "mac"

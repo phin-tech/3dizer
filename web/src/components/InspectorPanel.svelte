@@ -1,10 +1,37 @@
 <script lang="ts">
-  import type { JobDetail, JobParams, JobSummary, LandmarksPayload, SystemInfo } from '../lib/types';
+  import type {
+    JobDetail,
+    JobParams,
+    JobSummary,
+    LandmarksPayload,
+    PixelRenderParams,
+    SystemInfo,
+  } from '../lib/types';
   import { formatBytes, formatMeter, formatNumber, formatPercent } from '../lib/format';
   import Icon from './Icon.svelte';
   import LandmarkEditor from './LandmarkEditor.svelte';
 
   const GODOT_DIR_STORAGE_KEY = '3dizer_godot_export_dir';
+  const GODOT_PIXEL_DIR_STORAGE_KEY = '3dizer_godot_pixel_dir';
+
+  const PIXEL_VIEW_PRESETS: Array<{ view: string; label: string; pitch: number; dirs: number }> = [
+    { view: 'side', label: 'Side 0°', pitch: 0, dirs: 2 },
+    { view: 'iso', label: 'Iso 26.6°', pitch: 26.6, dirs: 8 },
+    { view: 'topdown', label: 'Top-down 35°', pitch: 35, dirs: 4 },
+    { view: 'tactics', label: 'Tactics 50°', pitch: 50, dirs: 4 },
+  ];
+
+  const PIXEL_SIZES = [32, 48, 64, 96, 128];
+  const PIXEL_DIRS = [1, 2, 4, 8];
+  const PIXEL_PALETTES: Array<{ id: string; label: string }> = [
+    { id: 'dead-cells-32', label: 'Dead Cells 32' },
+    { id: 'endesga-32', label: 'Endesga 32' },
+    { id: 'sweetie-16', label: 'Sweetie 16' },
+    { id: 'apollo-48', label: 'Apollo 48' },
+    { id: 'auto-24', label: 'Auto 24-color' },
+  ];
+  const HUMANOID_ANIMS = ['idle', 'walk', 'run', 'jump', 'slash', 'hurt'];
+  const QUADRUPED_ANIMS = ['idle', 'walk', 'run', 'bite', 'hurt'];
 
   let {
     system = null,
@@ -16,6 +43,8 @@
     busyAction,
     onResume,
     onExportGodot,
+    onRenderPixel,
+    onExportPixelGodot,
     onDelete,
     onLandmarksChange,
     onSelectLandmarkBone,
@@ -30,6 +59,8 @@
     busyAction: string | null;
     onResume: (fromStage: string, params: JobParams, landmarks?: LandmarksPayload | null) => Promise<void>;
     onExportGodot: (destPath: string) => Promise<{ ok: boolean; bytes?: number; message: string }>;
+    onRenderPixel: (params: PixelRenderParams) => Promise<void>;
+    onExportPixelGodot: (destDir: string) => Promise<{ ok: boolean; files?: string[]; message: string }>;
     onDelete: (runId: string) => Promise<void>;
     onLandmarksChange: (next: LandmarksPayload) => void;
     onSelectLandmarkBone: (boneName: string | null) => void;
@@ -70,6 +101,19 @@
   let rigTestAnim = $state(true);
   let rigFingers = $state(false);
 
+  // 2D pixel sheet controls
+  let pixelView = $state('topdown');
+  let pixelPitch = $state(35);
+  let pixelSize = $state(64);
+  let pixelDirs = $state(4);
+  let pixelPalette = $state('dead-cells-32');
+  let pixelOutline = $state('selective');
+  let pixelDither = $state('none');
+  let pixelFps = $state(10);
+  let pixelAnims = $state<string[]>([...HUMANOID_ANIMS]);
+  let pixelExportDir = $state('');
+  let pixelExportFeedback = $state<{ ok: boolean; text: string } | null>(null);
+
   // Godot export path
   let exportPath = $state('');
   let exportFeedback = $state<{ ok: boolean; text: string } | null>(null);
@@ -100,6 +144,45 @@
     }
     const cleanDir = savedDir.replace(/\/+$/, '');
     exportPath = `${cleanDir}/${job.asset_name || job.run_id}.glb`;
+
+    // Initialize 2D pixel sheet controls from existing metadata or clean defaults.
+    pixelExportFeedback = null;
+    const isQuad = String(job.params?.rig || '').toLowerCase() === 'quadruped';
+    const starterPool = isQuad ? QUADRUPED_ANIMS : HUMANOID_ANIMS;
+    if (job.pixel) {
+      pixelSize = job.pixel.cell_w || 64;
+      pixelView = job.pixel.view || 'topdown';
+      pixelPitch = Number.isFinite(job.pixel.pitch_deg) ? job.pixel.pitch_deg : 35;
+      pixelDirs = job.pixel.dirs_count || 4;
+      pixelPalette = job.pixel.palette || 'dead-cells-32';
+      pixelOutline = job.pixel.outline || 'selective';
+      pixelDither = job.pixel.dither || 'none';
+      pixelFps = job.pixel.fps || 10;
+      const existingClips = Array.from(
+        new Set((job.pixel.clips || []).map((c) => c.clip).filter((c) => starterPool.includes(c))),
+      );
+      pixelAnims = existingClips.length > 0 ? existingClips : [...starterPool];
+    } else {
+      pixelSize = 64;
+      pixelView = 'topdown';
+      pixelPitch = 35;
+      pixelDirs = 4;
+      pixelPalette = 'dead-cells-32';
+      pixelOutline = 'selective';
+      pixelDither = 'none';
+      pixelFps = 10;
+      pixelAnims = [...starterPool];
+    }
+
+    let savedPixelDir = '~/src/my-game/res/sprites';
+    try {
+      const storedPx = window.localStorage.getItem(GODOT_PIXEL_DIR_STORAGE_KEY);
+      if (storedPx) savedPixelDir = storedPx;
+    } catch {
+      // Ignore storage failures.
+    }
+    const cleanPxDir = savedPixelDir.replace(/\/+$/, '');
+    pixelExportDir = `${cleanPxDir}/${job.asset_name || job.run_id}`;
   });
 
   const report = $derived(job?.report || null);
@@ -109,6 +192,17 @@
   const dims = $derived(report?.dimensions_m);
   const hasHighpoly = $derived(Boolean(job?.urls?.high_glb || job?.stages?.gen?.status === 'completed'));
   const hasLowpoly = $derived(Boolean(job?.urls?.low_glb || job?.stages?.retopo?.status === 'completed'));
+  const hasPixelSource = $derived(
+    Boolean(job?.urls?.final_glb || job?.urls?.rigged_glb || job?.urls?.low_glb),
+  );
+  const isRiggedForPixel = $derived(
+    Boolean(report?.has_skeleton || (job?.params?.rig && job.params.rig !== 'none')),
+  );
+  const pixelAnimChoices = $derived(
+    String(job?.params?.rig || '').toLowerCase() === 'quadruped'
+      ? QUADRUPED_ANIMS
+      : HUMANOID_ANIMS,
+  );
   const hasLandmarks = $derived(Boolean(detail?.landmarks?.bones && Object.keys(detail.landmarks.bones).length > 0));
   const isJobRunning = $derived(job?.status === 'running' || job?.status === 'queued');
 
@@ -143,6 +237,57 @@
     exportFeedback = {
       ok: res.ok,
       text: res.ok ? `Exported ${res.bytes ? formatBytes(res.bytes) : '.glb'}` : res.message,
+    };
+  }
+
+  function applyPixelPreset(preset: { view: string; pitch: number; dirs: number }) {
+    pixelView = preset.view;
+    pixelPitch = preset.pitch;
+    pixelDirs = preset.dirs;
+  }
+
+  function togglePixelAnim(anim: string) {
+    if (pixelAnims.includes(anim)) {
+      pixelAnims = pixelAnims.filter((a) => a !== anim);
+    } else {
+      pixelAnims = [...pixelAnims, anim];
+    }
+  }
+
+  async function handleRenderPixelClick() {
+    if (!job || !hasPixelSource) return;
+    pixelExportFeedback = null;
+    await onRenderPixel({
+      size: Number(pixelSize),
+      view: pixelView,
+      pitch: Number(pixelPitch),
+      dirs: Number(pixelDirs),
+      palette: pixelPalette,
+      outline: pixelOutline,
+      dither: pixelDither,
+      anims: isRiggedForPixel ? pixelAnims : [],
+      fps: Number(pixelFps) || 10,
+    });
+  }
+
+  async function handlePixelExport() {
+    if (!job || !pixelExportDir.trim()) return;
+    pixelExportFeedback = null;
+    const trimmed = pixelExportDir.trim().replace(/\/+$/, '');
+    const lastSlash = trimmed.lastIndexOf('/');
+    if (lastSlash > 0) {
+      try {
+        window.localStorage.setItem(GODOT_PIXEL_DIR_STORAGE_KEY, trimmed.slice(0, lastSlash));
+      } catch {
+        // Ignore storage failures.
+      }
+    }
+    const res = await onExportPixelGodot(trimmed);
+    pixelExportFeedback = {
+      ok: res.ok,
+      text: res.ok
+        ? `Sent ${res.files?.length ? `${res.files.length} files` : 'pixel pack'}`
+        : res.message,
     };
   }
 
@@ -468,6 +613,170 @@
           <span>{busyAction === 'rig' ? 'Queueing…' : 'Re-rig (~1s)'}</span>
         </button>
       </section>
+
+      <!-- 2D pixel sheet (Camp A) -->
+      {#if hasPixelSource}
+        <section class="ins-section">
+          <div class="ins-section-head">
+            <h3 class="ins-section-title">2D pixel sheet</h3>
+            {#if job.pixel}
+              <span class="mono px-badge">{job.pixel.cell_w}×{job.pixel.cell_h}</span>
+            {/if}
+          </div>
+
+          <div class="preset-pills">
+            {#each PIXEL_VIEW_PRESETS as preset}
+              <button
+                type="button"
+                class="chip"
+                class:is-active={pixelView === preset.view}
+                onclick={() => applyPixelPreset(preset)}
+              >
+                {preset.label}
+              </button>
+            {/each}
+          </div>
+
+          <div class="field-block">
+            <div class="slider-head">
+              <span class="field-label">Camera tilt</span>
+              <span class="mono slider-val">{Number(pixelPitch).toFixed(1)}°{pixelView === 'custom' ? ' · custom' : ''}</span>
+            </div>
+            <input
+              type="range"
+              class="tilt-slider"
+              min="0"
+              max="75"
+              step="0.5"
+              aria-label="Camera tilt angle in degrees"
+              value={pixelPitch}
+              oninput={(ev) => {
+                pixelPitch = Number((ev.currentTarget as HTMLInputElement).value);
+                pixelView = 'custom';
+              }}
+            />
+          </div>
+
+          <div class="two-col">
+            <label class="field-block">
+              <span class="field-label">Sprite size</span>
+              <select class="field-select tabular" bind:value={pixelSize}>
+                {#each PIXEL_SIZES as sz}
+                  <option value={sz}>{sz} px</option>
+                {/each}
+              </select>
+            </label>
+            <label class="field-block">
+              <span class="field-label">Directions</span>
+              <select class="field-select tabular" bind:value={pixelDirs}>
+                {#each PIXEL_DIRS as d}
+                  <option value={d}>{d}</option>
+                {/each}
+              </select>
+            </label>
+          </div>
+
+          <label class="field-block">
+            <span class="field-label">Palette</span>
+            <select class="field-select" bind:value={pixelPalette}>
+              {#each PIXEL_PALETTES as pal}
+                <option value={pal.id}>{pal.label}</option>
+              {/each}
+            </select>
+          </label>
+
+          <div class="two-col">
+            <label class="field-block">
+              <span class="field-label">Outline</span>
+              <select class="field-select" bind:value={pixelOutline}>
+                <option value="selective">Selective</option>
+                <option value="black">Black</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span class="field-label">Dither</span>
+              <select class="field-select" bind:value={pixelDither}>
+                <option value="none">None</option>
+                <option value="bayer2">Bayer 2×2</option>
+              </select>
+            </label>
+          </div>
+
+          {#if isRiggedForPixel}
+            <div class="field-block">
+              <span class="field-label">Starter animations</span>
+              <div class="anim-chips">
+                {#each pixelAnimChoices as anim}
+                  <button
+                    type="button"
+                    class="chip anim-chip"
+                    class:is-active={pixelAnims.includes(anim)}
+                    onclick={() => togglePixelAnim(anim)}
+                  >
+                    {anim}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          <button
+            type="button"
+            class="btn-primary full-btn px-render-btn"
+            disabled={isJobRunning || busyAction !== null || (isRiggedForPixel && pixelAnims.length === 0)}
+            onclick={handleRenderPixelClick}
+          >
+            <Icon name="film" size={14} />
+            <span>{busyAction === 'pixel' ? 'Rendering…' : 'Render pixel sheet'}</span>
+          </button>
+
+          {#if job.urls?.pixel_bundle}
+            <div class="px-exports">
+              <a
+                class="btn-secondary full-btn"
+                href={job.urls.pixel_bundle}
+                download={`${job.asset_name || job.run_id}_pixel_godot.zip`}
+              >
+                <Icon name="download" size={13} />
+                <span>Download Godot pixel .zip</span>
+              </a>
+              <span class="px-export-note mono">.png + .tres + .tscn</span>
+
+              <div class="godot-export-group">
+                <span class="field-label">Send pixel pack to Godot dir</span>
+                <div class="export-row">
+                  <input
+                    type="text"
+                    class="field-input mono export-input"
+                    bind:value={pixelExportDir}
+                    placeholder="~/src/my-game/res/sprites/asset"
+                    aria-label="Godot pixel sprites destination directory"
+                  />
+                  <button
+                    type="button"
+                    class="btn-secondary"
+                    disabled={busyAction !== null}
+                    onclick={handlePixelExport}
+                  >
+                    <Icon name="folder-output" size={13} />
+                    <span>Send</span>
+                  </button>
+                </div>
+                {#if pixelExportFeedback}
+                  <span
+                    class="export-feedback"
+                    class:is-ok={pixelExportFeedback.ok}
+                    class:is-err={!pixelExportFeedback.ok}
+                  >
+                    {pixelExportFeedback.text}
+                  </span>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </section>
+      {/if}
     </div>
 
     <!-- Export bar -->
@@ -850,5 +1159,65 @@
 
   .delete-trigger:hover:not(:disabled) {
     color: #e49797;
+  }
+
+  .px-badge {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .preset-pills {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .slider-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .slider-val {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .tilt-slider {
+    width: 100%;
+    height: 18px;
+    accent-color: var(--accent);
+    cursor: pointer;
+    margin: 0;
+  }
+
+  .anim-chips {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+
+  .anim-chip {
+    font-size: 11px;
+  }
+
+  .px-render-btn {
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .px-exports {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .px-export-note {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-align: center;
+    margin-top: -2px;
   }
 </style>

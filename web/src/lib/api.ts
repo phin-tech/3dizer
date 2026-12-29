@@ -8,6 +8,8 @@ import type {
   JobsListResponse,
   JobSummary,
   LandmarksPayload,
+  PixelExportResponse,
+  PixelRenderParams,
   SystemInfo,
 } from './types';
 
@@ -97,6 +99,41 @@ export async function exportToGodot(runId: string, destPath: string): Promise<Ex
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dest_path: destPath }),
   });
+}
+
+export async function renderPixelSheet(
+  runId: string,
+  params: PixelRenderParams,
+): Promise<JobSummary> {
+  return fetchJson<JobSummary>(`/api/jobs/${encodeURIComponent(runId)}/pixel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      size: params.size,
+      view: params.view,
+      pitch: params.pitch,
+      dirs: params.dirs,
+      palette: params.palette,
+      outline: params.outline,
+      dither: params.dither,
+      anims: params.anims,
+      fps: params.fps,
+    }),
+  });
+}
+
+export async function exportPixelToGodot(
+  runId: string,
+  destDir: string,
+): Promise<PixelExportResponse> {
+  return fetchJson<PixelExportResponse>(
+    `/api/jobs/${encodeURIComponent(runId)}/export-pixel-to-godot`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dest_dir: destDir }),
+    },
+  );
 }
 
 export async function deleteJob(runId: string, deleteFiles = true): Promise<{ ok: boolean }> {

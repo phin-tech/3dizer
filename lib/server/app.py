@@ -44,7 +44,9 @@ PRESET_ORDER = ("draft", "mobile", "indie", "hero")
 
 _JOB_ROUTE_RE = re.compile(r"^/api/jobs/([^/]+)$")
 _JOB_RESUME_RE = re.compile(r"^/api/jobs/([^/]+)/resume$")
+_JOB_PIXEL_RE = re.compile(r"^/api/jobs/([^/]+)/pixel$")
 _JOB_EXPORT_RE = re.compile(r"^/api/jobs/([^/]+)/export-to-godot$")
+_JOB_EXPORT_PIXEL_RE = re.compile(r"^/api/jobs/([^/]+)/export-pixel-to-godot$")
 _JOB_FILE_RE = re.compile(r"^/api/jobs/([^/]+)/files/([^/]+)$")
 
 _DATA_URL_RE = re.compile(r"^data:[^;]+;base64,(.*)$", re.DOTALL | re.IGNORECASE)
@@ -189,7 +191,9 @@ def _content_type_for_path(path: Path) -> str:
         return "image/webp"
     if ext == ".json":
         return "application/json; charset=utf-8"
-    if ext == ".log":
+    if ext == ".zip":
+        return "application/zip"
+    if ext in (".tres", ".tscn", ".hex", ".log"):
         return "text/plain; charset=utf-8"
     guessed, _ = mimetypes.guess_type(str(path))
     return guessed or "application/octet-stream"
@@ -354,9 +358,19 @@ class ThreeDizerRequestHandler(BaseHTTPRequestHandler):
             self._handle_resume_job(unquote(m_resume.group(1)))
             return
 
+        m_pixel = _JOB_PIXEL_RE.match(path)
+        if m_pixel:
+            self._handle_pixel_job(unquote(m_pixel.group(1)))
+            return
+
         m_export = _JOB_EXPORT_RE.match(path)
         if m_export:
             self._handle_export_to_godot(unquote(m_export.group(1)))
+            return
+
+        m_export_px = _JOB_EXPORT_PIXEL_RE.match(path)
+        if m_export_px:
+            self._handle_export_pixel_to_godot(unquote(m_export_px.group(1)))
             return
 
         self._send_error_json(f"Unknown API route: {path}", 404)
@@ -425,6 +439,15 @@ class ThreeDizerRequestHandler(BaseHTTPRequestHandler):
                 "riggers": list(cfg_mod.VALID_RIGGERS),
                 "collisions": list(cfg_mod.VALID_COLLISIONS),
                 "topologies": list(cfg_mod.VALID_TOPOLOGIES),
+                "pixel_palettes": [
+                    "dead-cells-32",
+                    "endesga-32",
+                    "sweetie-16",
+                    "apollo-48",
+                    "auto-24",
+                    "auto-32",
+                ],
+                "pixel_views": list(cfg_mod.VALID_PIXEL_VIEWS),
             },
         }
         self._send_json(payload, status=200)
@@ -590,6 +613,66 @@ class ThreeDizerRequestHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json(summary, status=202)
+
+    def _handle_pixel_job(self, run_id: str) -> None:
+        try:
+            body = self._read_json_body()
+            summary = self.server.job_queue.enqueue_pixel_job(run_id, body)
+        except FileNotFoundError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        except Exception as exc:
+            self._send_error_json(str(exc), 500)
+            return
+
+        self._send_json(summary, status=202)
+
+    def _handle_export_pixel_to_godot(self, run_id: str) -> None:
+        try:
+            body = self._read_json_body()
+            dest_raw = body.get("dest_dir")
+            if not isinstance(dest_raw, str) or not dest_raw.strip():
+                raise ValueError("Field 'dest_dir' is required")
+            dest_dir = Path(os.path.expandvars(dest_raw.strip())).expanduser()
+
+            run_dir = manifest_mod.find_run(run_id)
+            run_manifest = manifest_mod.RunManifest.load(run_dir)
+            pixel_dir = run_dir / "06_pixel"
+            if not pixel_dir.is_dir():
+                raise FileNotFoundError("No pixel spritesheet outputs exist for this run yet")
+
+            copied: list[str] = []
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            allowed_exts = {".png", ".tres", ".tscn", ".json"}
+            for artifact_name in (
+                "pixel_diffuse.png",
+                "pixel_normal.png",
+                "pixel_specular.png",
+                "pixel_frames.tres",
+                "pixel_sprite.tscn",
+                "pixel_aseprite.json",
+            ):
+                src = resolve_artifact_path(run_dir, run_manifest.data, artifact_name)
+                if src is not None and src.suffix.lower() in allowed_exts:
+                    dst = dest_dir / src.name
+                    _copy_atomic(src, dst)
+                    copied.append(str(dst))
+            if not copied:
+                raise FileNotFoundError("No exportable pixel files found in 06_pixel/")
+        except FileNotFoundError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        except OSError as exc:
+            self._send_error_json(f"Failed to export pixel bundle: {exc}", 500)
+            return
+
+        self._send_json({"ok": True, "dest_dir": str(dest_dir), "files": copied}, status=200)
 
     def _handle_export_to_godot(self, run_id: str) -> None:
         try:
