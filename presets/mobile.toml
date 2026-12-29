@@ -1,0 +1,5 @@
+name = "mobile"
+backend = "hunyuan"
+faces = 1500
+tex_size = 1024
+topology = "auto"

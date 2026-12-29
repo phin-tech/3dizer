@@ -1,0 +1,53 @@
+{
+  "name": "quadruped",
+  "description": "Clean single-root game quadruped deformation bone hierarchy",
+  "root_bone": "Root",
+  "bones": [
+    {"name": "Root", "parent": null, "group": "root"},
+    {"name": "Hips", "parent": "Root", "group": "trunk"},
+    {"name": "Spine", "parent": "Hips", "group": "trunk"},
+    {"name": "Chest", "parent": "Spine", "group": "trunk"},
+    {"name": "Neck", "parent": "Chest", "group": "head"},
+    {"name": "Head", "parent": "Neck", "group": "head"},
+    {"name": "Tail1", "parent": "Hips", "group": "tail"},
+    {"name": "Tail2", "parent": "Tail1", "group": "tail"},
+
+    {"name": "FrontLeftUpperLeg", "parent": "Chest", "group": "front_left_leg"},
+    {"name": "FrontLeftLowerLeg", "parent": "FrontLeftUpperLeg", "group": "front_left_leg"},
+    {"name": "FrontLeftFoot", "parent": "FrontLeftLowerLeg", "group": "front_left_leg"},
+
+    {"name": "FrontRightUpperLeg", "parent": "Chest", "group": "front_right_leg"},
+    {"name": "FrontRightLowerLeg", "parent": "FrontRightUpperLeg", "group": "front_right_leg"},
+    {"name": "FrontRightFoot", "parent": "FrontRightLowerLeg", "group": "front_right_leg"},
+
+    {"name": "BackLeftUpperLeg", "parent": "Hips", "group": "back_left_leg"},
+    {"name": "BackLeftLowerLeg", "parent": "BackLeftUpperLeg", "group": "back_left_leg"},
+    {"name": "BackLeftFoot", "parent": "BackLeftLowerLeg", "group": "back_left_leg"},
+
+    {"name": "BackRightUpperLeg", "parent": "Hips", "group": "back_right_leg"},
+    {"name": "BackRightLowerLeg", "parent": "BackRightUpperLeg", "group": "back_right_leg"},
+    {"name": "BackRightFoot", "parent": "BackRightLowerLeg", "group": "back_right_leg"}
+  ],
+  "core_bone_names": [
+    "Root",
+    "Hips",
+    "Spine",
+    "Chest",
+    "Neck",
+    "Head",
+    "Tail1",
+    "Tail2",
+    "FrontLeftUpperLeg",
+    "FrontLeftLowerLeg",
+    "FrontLeftFoot",
+    "FrontRightUpperLeg",
+    "FrontRightLowerLeg",
+    "FrontRightFoot",
+    "BackLeftUpperLeg",
+    "BackLeftLowerLeg",
+    "BackLeftFoot",
+    "BackRightUpperLeg",
+    "BackRightLowerLeg",
+    "BackRightFoot"
+  ]
+}

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Resolve real file path through symlinks (portable across macOS BSD and Linux GNU).
+resolve_script() {
+  local target="$1"
+  while [ -L "$target" ]; do
+    local dir
+    dir="$(cd -P "$(dirname "$target")" && pwd)"
+    target="$(readlink "$target")"
+    case "$target" in
+      /*) ;;
+      *) target="$dir/$target" ;;
+    esac
+  done
+  local final_dir
+  final_dir="$(cd -P "$(dirname "$target")" && pwd)"
+  printf '%s/%s\n' "$final_dir" "$(basename "$target")"
+}
+
+SCRIPT_REAL="$(resolve_script "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd -P "$(dirname "$SCRIPT_REAL")/.." && pwd)"
+
+find_py311() {
+  local cand
+  for cand in \
+    "${THREEDIZER_PYTHON:-}" \
+    "$(command -v python3.13 2>/dev/null || true)" \
+    "$(command -v python3.12 2>/dev/null || true)" \
+    "$(command -v python3.14 2>/dev/null || true)" \
+    "$(command -v python3.15 2>/dev/null || true)" \
+    "$(command -v python3.11 2>/dev/null || true)" \
+    "/opt/homebrew/bin/python3" \
+    "$(command -v python3 2>/dev/null || true)"
+  do
+    [ -n "$cand" ] && [ -x "$cand" ] || continue
+    if "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if PY_BIN="$(find_py311)" && [ -d "$REPO_ROOT/lib" ]; then
+  if "$PY_BIN" -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from lib.paths import resolve_data_dir
+print(resolve_data_dir(create=True))
+' "$REPO_ROOT" 2>/dev/null; then
+    exit 0
+  fi
+fi
+
+# Graceful fallback mirroring lib/paths.py precedence if Python >=3.11 or lib import fails.
+fallback_dir=""
+if [ -n "${THREEDIZER_HOME:-}" ]; then
+  fallback_dir="$THREEDIZER_HOME"
+else
+  cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  cfg_file="$cfg_home/3dizer/config.toml"
+  if [ -f "$cfg_file" ]; then
+    raw_val="$(awk -F'=' '/^[[:space:]]*\[/{exit} /^[[:space:]]*data_dir[[:space:]]*=/{sub(/^[[:space:]]*data_dir[[:space:]]*=[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit}' "$cfg_file" 2>/dev/null || true)"
+    if [ -n "$raw_val" ]; then
+      case "$raw_val" in
+        "~/"*) fallback_dir="$HOME/${raw_val#~/}" ;;
+        "~") fallback_dir="$HOME" ;;
+        *) fallback_dir="$raw_val" ;;
+      esac
+    fi
+  fi
+fi
+
+if [ -z "$fallback_dir" ]; then
+  fallback_dir="${XDG_DATA_HOME:-$HOME/.local/share}/3dizer"
+fi
+
+mkdir -p "$fallback_dir"
+printf '%s\n' "$fallback_dir"

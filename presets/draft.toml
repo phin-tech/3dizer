@@ -1,0 +1,5 @@
+name = "draft"
+backend = "triposg"
+faces = 2000
+tex_size = 1024
+topology = "auto"

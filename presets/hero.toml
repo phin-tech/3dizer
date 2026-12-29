@@ -1,0 +1,5 @@
+name = "hero"
+backend = "hunyuan"
+faces = 15000
+tex_size = 4096
+topology = "auto"

@@ -1,0 +1,5 @@
+name = "indie"
+backend = "hunyuan"
+faces = 5000
+tex_size = 2048
+topology = "auto"

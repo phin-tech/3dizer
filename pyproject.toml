@@ -1,0 +1,17 @@
+[project]
+name = "3dizer"
+version = "0.1.0"
+description = "Local & hybrid image-to-Godot-4 3D PBR + rigging pipeline"
+readme = "DESIGN.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+3dize = "lib.runner:cli_main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["lib*"]
