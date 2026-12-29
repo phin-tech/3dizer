@@ -2,7 +2,7 @@
 
 Local & hybrid (`Mac` / `RTX 4070 CUDA` / `Mac -> Google Colab AI Ultra`) script pipeline turning a single reference image into a **Godot 4-ready `.glb`** with retopologized geometry, single-atlas UV0, ray-baked PBR maps (`basecolor.png`, OpenGL `+Y` `normal.png`, packed `orm.png`), Godot collision suffixes (`-convcolonly` / `-colonly`), and optional skeletal rigging (`SkeletonProfileHumanoid` or **UniRig**).
 
-See [DESIGN.md](DESIGN.md) for the full architecture and hardware budget breakdown.
+See **[GETTING_STARTED.md](GETTING_STARTED.md)** for a beginner-friendly step-by-step walkthrough (from cloning & running your first test asset to importing 3D `.glb` models and 2D *Dead Cells* pixel sheets into Godot 4), and [DESIGN.md](DESIGN.md) / [DESIGN_PIXEL.md](DESIGN_PIXEL.md) for the full architecture.
 
 ---
 
