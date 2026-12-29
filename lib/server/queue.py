@@ -28,6 +28,7 @@ CONFIG_OVERRIDE_KEYS: tuple[str, ...] = (
     "compute",
     "rig_compute",
     "colab_gpu",
+    "modal_gpu",
     "faces",
     "tex_size",
     "topology",

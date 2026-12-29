@@ -41,6 +41,8 @@
   const colabAvailable = $derived(system?.colab_cli_ok === true);
   const colabActive = $derived(system?.colab?.active === true);
   const colabGpus = $derived(system?.options?.colab_gpus?.length ? system.options.colab_gpus : ['L4', 'A100', 'H100']);
+  const modalReady = $derived(system?.modal_ok === true);
+  const modalGpu = $derived(system?.modal?.gpu || 'L40S');
 
   async function copyLanUrl() {
     try {
@@ -121,6 +123,24 @@
   </div>
 
   <div class="topbar-right">
+    <div
+      class="modal-pill"
+      class:is-ready={modalReady}
+      title={modalReady
+        ? `Modal serverless worker ready (${modalGpu}) — scales to zero automatically`
+        : 'Deploy serverless worker: 3dize modal deploy'}
+      aria-label={modalReady ? `Modal ready on ${modalGpu}` : 'Modal not deployed'}
+    >
+      <span class="status-dot" class:ready={modalReady}></span>
+      {#if modalReady}
+        <span class="modal-text">Modal</span>
+        <span class="sep modal-gpu">·</span>
+        <span class="mono modal-gpu">{modalGpu}</span>
+      {:else}
+        <span class="modal-text muted">Modal off</span>
+      {/if}
+    </div>
+
     <div
       class="colab-control"
       title={colabAvailable
@@ -296,6 +316,39 @@
     white-space: nowrap;
   }
 
+  .modal-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    background-color: var(--bg-base);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .modal-pill.is-ready {
+    color: var(--text-primary);
+  }
+
+  .modal-pill .muted {
+    color: var(--text-muted);
+  }
+
+  .modal-pill .sep {
+    color: var(--text-muted);
+  }
+
+  .modal-gpu {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
   .colab-label {
     font-size: 12px;
     color: var(--text-secondary);
@@ -334,7 +387,8 @@
 
   @media (max-width: 960px) {
     .colab-label,
-    .host-text {
+    .host-text,
+    .modal-gpu {
       display: none;
     }
   }

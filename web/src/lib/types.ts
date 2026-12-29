@@ -9,6 +9,17 @@ export interface ColabState {
   active: boolean;
 }
 
+export interface ModalState {
+  app_name: string;
+  gpu: string;
+  configured: boolean;
+}
+
+export interface RunPodState {
+  endpoint_id: string;
+  configured: boolean;
+}
+
 export interface PresetInfo {
   name: string;
   backend: string;
@@ -21,6 +32,7 @@ export interface SystemOptions {
   backends: string[];
   computes: string[];
   colab_gpus: string[];
+  modal_gpus?: string[];
   rigs: string[];
   riggers: string[];
   collisions: string[];
@@ -35,6 +47,10 @@ export interface SystemInfo {
   blender_ok: boolean;
   uv_ok: boolean;
   colab_cli_ok: boolean;
+  modal_ok?: boolean;
+  modal?: ModalState;
+  runpod_ok?: boolean;
+  runpod?: RunPodState;
   cuda_host: { ssh: string; vram_gb: number } | string | null;
   colab: ColabState;
   presets: PresetInfo[];
@@ -47,6 +63,8 @@ export interface JobParams {
   painter?: string | null;
   compute?: string;
   colab_gpu?: string;
+  modal_gpu?: string;
+  rig_compute?: string;
   faces?: number;
   tex_size?: number;
   topology?: string;

@@ -381,6 +381,11 @@ class ThreeDizerRequestHandler(BaseHTTPRequestHandler):
         cfg = cfg_mod.resolve_config({})
         data_dir = paths.resolve_data_dir(create=False)
         hostname = socket.gethostname()
+        modal_endpoint = os.environ.get("THREEDIZER_MODAL_ENDPOINT", "").strip() or cfg.modal.endpoint_url.strip()
+        modal_ok = bool(paths.find_modal_cli() or os.environ.get("MODAL_TOKEN_ID", "").strip() or modal_endpoint)
+        runpod_api_key = os.environ.get("RUNPOD_API_KEY", "").strip() or cfg.runpod.api_key.strip()
+        runpod_endpoint_id = os.environ.get("RUNPOD_ENDPOINT_ID", "").strip() or cfg.runpod.endpoint_id.strip()
+        runpod_ok = bool(runpod_api_key and runpod_endpoint_id)
         payload: dict[str, Any] = {
             "ok": True,
             "hostname": hostname,
@@ -389,6 +394,8 @@ class ThreeDizerRequestHandler(BaseHTTPRequestHandler):
             "blender_ok": paths.find_blender() is not None,
             "uv_ok": paths.find_uv() is not None,
             "colab_cli_ok": paths.find_colab_cli() is not None,
+            "modal_ok": modal_ok,
+            "runpod_ok": runpod_ok,
             "cuda_host": {
                 "ssh": cfg.cuda_host.ssh,
                 "vram_gb": cfg.cuda_host.vram_gb,
@@ -399,11 +406,21 @@ class ThreeDizerRequestHandler(BaseHTTPRequestHandler):
                 "transport": cfg.colab.transport,
                 "active": self.server.get_colab_active(),
             },
+            "modal": {
+                "app_name": cfg.modal.app_name,
+                "gpu": cfg.modal.gpu,
+                "configured": modal_ok,
+            },
+            "runpod": {
+                "endpoint_id": runpod_endpoint_id,
+                "configured": runpod_ok,
+            },
             "presets": _load_preset_summaries(),
             "options": {
                 "backends": list(cfg_mod.VALID_BACKENDS),
                 "computes": list(cfg_mod.VALID_COMPUTES),
                 "colab_gpus": list(cfg_mod.VALID_COLAB_GPUS),
+                "modal_gpus": list(cfg_mod.VALID_MODAL_GPUS),
                 "rigs": list(cfg_mod.VALID_RIGS),
                 "riggers": list(cfg_mod.VALID_RIGGERS),
                 "collisions": list(cfg_mod.VALID_COLLISIONS),

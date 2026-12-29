@@ -42,6 +42,15 @@
     return String(val);
   }
 
+  function computeBadgeLabel(val: string): string {
+    if (val === 'colab-drive') return 'drive';
+    return val;
+  }
+
+  function isCloudCompute(val: string): boolean {
+    return val === 'modal' || val === 'runpod' || val === 'colab' || val === 'colab-drive';
+  }
+
   async function copyLogs() {
     try {
       await navigator.clipboard.writeText(logs.join('\n'));
@@ -64,6 +73,7 @@
         {@const isFailed = entry.status === 'failed'}
         {@const isDone = entry.status === 'completed'}
         {@const isSkipped = entry.status === 'skipped'}
+        {@const computeTarget = computeBadge(stage)}
         <div
           class="stage-card"
           class:is-running={isActive}
@@ -80,7 +90,13 @@
               class:failed={isFailed}
             ></span>
             <span class="stage-name">{STAGE_LABELS[stage]}</span>
-            <span class="mono stage-compute">{computeBadge(stage)}</span>
+            <span
+              class="mono stage-compute"
+              class:is-cloud={isCloudCompute(computeTarget)}
+              title={`Compute: ${computeTarget}`}
+            >
+              {computeBadgeLabel(computeTarget)}
+            </span>
           </div>
           <div class="stage-foot">
             <span class="stage-state">{stageStatusLabel(entry.status)}</span>
@@ -234,6 +250,12 @@
     border-radius: 4px;
     padding: 1px 4px;
     flex-shrink: 0;
+  }
+
+  .stage-compute.is-cloud {
+    color: var(--text-secondary);
+    border-color: var(--accent-border);
+    background-color: var(--accent-soft);
   }
 
   .stage-state {

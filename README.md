@@ -71,7 +71,37 @@ Install Google's official Colab CLI once (`uv tool install google-colab-cli && c
 3dize colab down
 ```
 
-### Draft Locally on Mac $\rightarrow$ Promote Winners to Colab / Re-bake Polycount
+### `Mac -> Modal -> Mac` (Serverless L4 / L40S / A100 / H100, $30/mo Free Tier)
+Deploy the pre-baked worker image once (all CUDA extensions compile at deploy time; weights cache on a persistent `3dizer-weights` Volume). No `modal` pip dependency is required in `3dizer`'s core runtime:
+```bash
+# One-time setup & deploy:
+uv tool install modal && modal setup
+3dize modal deploy
+3dize modal status
+
+# Run a stage on Modal (default GPU: L40S 48GB):
+3dize ./art/dragon.png -o ./res/enemies/dragon.glb \
+  --compute modal --modal-gpu L40S \
+  --preset hero \
+  --rig auto \
+  --test-anim
+```
+You can also call the deployed `@modal.fastapi_endpoint` directly over stdlib HTTPS by setting `[modal].endpoint_url` (or `$THREEDIZER_MODAL_ENDPOINT`) and optional `[modal].auth_token` (or `$THREEDIZER_MODAL_AUTH_TOKEN`).
+
+### `Mac -> RunPod Serverless -> Mac`
+Build and deploy `deploy/runpod/Dockerfile` + `deploy/runpod/handler.py` as a RunPod Serverless endpoint (attach a Network Volume mounted at `/runpod-volume` for persistent `HF_HOME` weight caching):
+```bash
+export RUNPOD_API_KEY="rp_..."
+export RUNPOD_ENDPOINT_ID="abc123def456"
+
+3dize ./art/dragon.png -o ./res/enemies/dragon.glb \
+  --compute runpod \
+  --preset hero \
+  --rig auto
+```
+Or configure `[runpod]` (`endpoint_id`, `api_key`, `timeout_s`) in `~/.config/3dizer/config.toml`.
+
+### Draft Locally on Mac $\rightarrow$ Promote Winners to Colab / Modal / Re-bake Polycount
 ```bash
 # 1. Fast 15s silhouette check locally on Mac (0 Colab compute units):
 3dize ./art/boss.png -o ./tmp/boss_draft.glb --compute mac --preset draft

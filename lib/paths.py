@@ -186,3 +186,17 @@ def find_colab_cli() -> str | None:
         if Path(cand).is_file() and os.access(cand, os.X_OK):
             return cand
     return None
+
+
+def find_modal_cli() -> str | None:
+    on_path = shutil.which("modal")
+    if on_path:
+        return on_path
+    for cand in (
+        str(Path.home() / ".local/bin/modal"),
+        "/opt/homebrew/bin/modal",
+        "/usr/local/bin/modal",
+    ):
+        if Path(cand).is_file() and os.access(cand, os.X_OK):
+            return cand
+    return None

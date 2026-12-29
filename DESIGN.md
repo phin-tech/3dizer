@@ -40,6 +40,8 @@ You have three distinct hardware tiers. Rather than forcing every stage onto one
 | **`mac`**<br/>Apple M5 | 24 GB Unified | **`hunyuan`** (`DiT` MPS -> process exit -> `PaintPBR` **MLX**, ~3–6 min), **`trellis-mac`** (~3–5 min), or **`triposg`** (~15s draft) | Local Headless Blender (**Metal Cycles**, ~15–30s) | Tier A: Blender `SkeletonProfileHumanoid` / Quadruped heatmap rigger (~5s) | 100% offline, zero compute-unit burn, 4070 powered off |
 | **`cuda`**<br/>RTX 4070 | 12 GB VRAM | **`hunyuan`** (`DiT` fits natively in ~10 GB -> process exit -> `PaintPBR` with `mmgp`/CPU offload, ~60–90s) or **`trellis`** (1.2B offload, ~45–75s) | Local M5 Blender (or 4070 OptiX Cycles if run on host) | **Native CUDA `UniRig`** (~4s, uses ~8–9 GB VRAM!) | Free, fast local CUDA PBR generation + arbitrary creature rigging |
 | **`colab`**<br/>Google AI Ultra | **L4 (24 GB)**<br/>**A100 (40/80 GB)**<br/>**H100 (80 GB)** | **Full `Hunyuan3D-2.1`** (`DiT` 10 GB -> free -> `PaintPBR` 21 GB fits natively on 24 GB L4!) or **`TRELLIS.2 (4B)`** (~25–45s) | Local M5 Blender Metal Cycles | **Native CUDA `UniRig`** (~3s in same session) | Uncompressed hero-quality 2K/4K PBR + 4B geometry at cloud speed |
+| **`modal`**<br/>Modal Serverless | **L4 (24 GB)**<br/>**L40S (48 GB)**<br/>**A100 / H100 (80 GB)** | **Pre-baked CUDA 12.4 image** (`Hunyuan3D-2.1`, `TRELLIS.2`, `TripoSG`) + persistent `3dizer-weights` Volume | Local M5 Blender Metal Cycles | **Native CUDA `UniRig`** (~3s) | Zero-idle serverless billing ($30/mo free tier), zero cold-start wheel compile |
+| **`runpod`**<br/>RunPod Serverless | Configurable Endpoint GPU | **RunPod Serverless v2** (`deploy/runpod/`) with `/runpod-volume/3dizer-cache` Network Volume | Local M5 Blender Metal Cycles | **Native CUDA `UniRig`** (~3s) | Pure HTTP REST dispatch (`urllib.request`) to custom RunPod endpoints |
 
 ### Important Hardware Engineering Notes
 
@@ -212,6 +214,17 @@ transport = "cli"                 # "cli" (google-colab-cli) | "drive" (Google D
 drive_cache = "/content/drive/MyDrive/3dizer-cache"
 local_drive_dir = ""              # Optional macOS Google Drive mount path for colab-drive mode
 session_name = "3dizer-warm"
+
+[modal]
+app_name = "3dizer-worker"
+gpu = "L40S"                      # L4 | L40S (default) | A100 | H100
+endpoint_url = ""                 # Optional FastAPI endpoint URL (Mode A stdlib HTTPS)
+auth_token = ""                   # Optional Bearer token for endpoint_url
+
+[runpod]
+endpoint_id = ""                  # RunPod Serverless v2 endpoint ID (or $RUNPOD_ENDPOINT_ID)
+api_key = ""                      # RunPod API key (or $RUNPOD_API_KEY)
+timeout_s = 600
 ```
 
 ### Repository Layout (Code)
@@ -229,7 +242,13 @@ session_name = "3dizer-warm"
 │   └── remote/
 │       ├── ssh_cuda.py            # Rsync/SCP single-stage dispatch to 4070 host
 │       ├── colab_cli.py           # Direct Mac->Colab via `google-colab-cli` (no browser)
-│       └── colab_drive.py         # Mac->Colab via Google Drive queue folder + worker notebook
+│       ├── colab_drive.py         # Mac->Colab via Google Drive queue folder + worker notebook
+│       ├── modal_cloud.py         # Modal serverless client (HTTPS endpoint or SDK via CLI/uvx)
+│       └── runpod_serverless.py   # RunPod Serverless v2 REST client (pure stdlib)
+├── deploy/
+│   └── runpod/
+│       ├── Dockerfile             # Pre-baked CUDA 12.4 RunPod Serverless worker image
+│       └── handler.py             # RunPod Serverless handler (Hunyuan3D-2.1, TRELLIS.2, TripoSG, UniRig)
 ├── notebooks/
 │   └── 3dizer_colab.ipynb         # Optional browser Colab notebook (Drive inbox/outbox + UI)
 ├── presets/
@@ -248,6 +267,7 @@ session_name = "3dizer-warm"
     ├── 03_retopo_bake.py          # Headless Blender QuadriFlow/Decimate + UV0 + Cycles ORM bake
     ├── 04_rig.py                  # Tier A (Blender Godot Humanoid) or Tier B (UniRig CUDA/Colab)
     ├── 05_package.py              # Godot collision suffixes, mesh/rig linter, 2x2 preview.png
+    ├── modal_worker.py            # Deployable Modal worker (`3dize modal deploy`)
     └── blender/
         ├── b_retopo_bake.py       # Runs inside Blender Python (`bpy`)
         ├── b_godot_rig.py         # Runs inside Blender Python (`bpy`)

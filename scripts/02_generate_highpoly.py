@@ -9,7 +9,7 @@ Backends:
 
 Supports mix-and-match painting (`--backend trellis --painter hunyuan`),
 substage isolation (`--substage shape | paint | all`), and remote dispatch
-(`--compute colab | colab-drive | cuda`).
+(`--compute colab | colab-drive | modal | runpod | cuda`).
 """
 
 from __future__ import annotations
@@ -41,8 +41,9 @@ from scripts.backends import (
 VALID_BACKENDS = ("hunyuan", "trellis", "triposg", "mock")
 VALID_PAINTERS = ("native", "hunyuan", "none")
 VALID_SUBSTAGES = ("all", "shape", "paint")
-VALID_COMPUTES = ("mac", "cuda", "colab", "colab-drive")
+VALID_COMPUTES = ("mac", "cuda", "colab", "colab-drive", "modal", "runpod")
 VALID_COLAB_GPUS = ("L4", "A100", "H100")
+VALID_MODAL_GPUS = ("L4", "L40S", "A100", "H100")
 
 
 def _dispatch_remote(
@@ -51,7 +52,7 @@ def _dispatch_remote(
     out_dir: Path,
     args: argparse.Namespace,
 ) -> dict[str, Any]:
-    """Delegate Stage 2 execution to lib.remote.{colab_cli,colab_drive,ssh_cuda}."""
+    """Delegate Stage 2 execution to lib.remote.{colab_cli,colab_drive,modal_cloud,runpod_serverless,ssh_cuda}."""
     cfg = load_config_dict()
     input_files: dict[str, str | Path] = {"input": input_png}
     shape_path = out_dir / "shape_raw.glb"
@@ -108,6 +109,50 @@ def _dispatch_remote(
             output_filename=output_filename,
         )
         return {"transport": "colab_drive", "result_path": str(result_path)}
+
+    if compute == "modal":
+        try:
+            from lib.remote import modal_cloud  # type: ignore[import-not-found]
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "Remote compute driver 'lib.remote.modal_cloud' is not available. "
+                "Use --compute mac or --local-exec."
+            ) from exc
+        modal_cfg = cfg.get("modal", {}) if isinstance(cfg.get("modal"), dict) else {}
+        gpu = args.modal_gpu or str(modal_cfg.get("gpu", "L40S"))
+        result_path = modal_cloud.run_remote_stage(
+            stage_kind="gen",
+            input_files=input_files,
+            args_dict=args_dict,
+            out_dir=out_dir,
+            gpu=gpu,
+            app_name=str(modal_cfg.get("app_name", "3dizer-worker")),
+            endpoint_url=str(modal_cfg.get("endpoint_url", "")),
+            auth_token=str(modal_cfg.get("auth_token", "")),
+            output_filename=output_filename,
+        )
+        return {"transport": "modal_cloud", "gpu": gpu, "result_path": str(result_path)}
+
+    if compute == "runpod":
+        try:
+            from lib.remote import runpod_serverless  # type: ignore[import-not-found]
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "Remote compute driver 'lib.remote.runpod_serverless' is not available. "
+                "Use --compute mac or --local-exec."
+            ) from exc
+        runpod_cfg = cfg.get("runpod", {}) if isinstance(cfg.get("runpod"), dict) else {}
+        result_path = runpod_serverless.run_remote_stage(
+            stage_kind="gen",
+            input_files=input_files,
+            args_dict=args_dict,
+            out_dir=out_dir,
+            endpoint_id=str(runpod_cfg.get("endpoint_id", "")),
+            api_key=str(runpod_cfg.get("api_key", "")),
+            timeout_s=int(runpod_cfg.get("timeout_s", 600)),
+            output_filename=output_filename,
+        )
+        return {"transport": "runpod_serverless", "result_path": str(result_path)}
 
     # compute == "cuda"
     try:
@@ -174,6 +219,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="GPU tier when --compute colab (default: L4).",
     )
     parser.add_argument(
+        "--modal-gpu",
+        choices=VALID_MODAL_GPUS,
+        default="L40S",
+        help="GPU tier when --compute modal (default: L40S).",
+    )
+    parser.add_argument(
         "--height",
         type=float,
         default=1.0,
@@ -193,7 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--local-exec",
         action="store_true",
-        help="Force local execution even when --compute is cuda/colab/colab-drive.",
+        help="Force local execution even when --compute is cuda/colab/colab-drive/modal/runpod.",
     )
     parser.add_argument(
         "--archetype",
@@ -226,13 +277,14 @@ def main(argv: list[str] | None = None) -> int:
         "substage": args.substage,
         "compute": compute,
         "colab_gpu": args.colab_gpu if compute in ("colab", "colab-drive") else None,
+        "modal_gpu": args.modal_gpu if compute == "modal" else None,
         "height": args.height,
         "seed": args.seed,
         "low_vram": args.low_vram,
         "data_dir": str(data_dir),
     }
 
-    if compute in ("colab", "colab-drive", "cuda") and not on_remote:
+    if compute in ("colab", "colab-drive", "modal", "runpod", "cuda") and not on_remote:
         remote_res = _dispatch_remote(compute, input_png, out_dir, args)
         meta["remote"] = remote_res
     elif args.backend == "mock":

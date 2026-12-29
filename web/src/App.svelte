@@ -202,9 +202,15 @@
     try {
       const updated = await resumeJob(selectedRunId, fromStage, params, landmarks);
       upsertJob(updated);
+      const promoteTarget =
+        params.compute === 'modal'
+          ? 'Modal'
+          : params.compute === 'runpod'
+            ? 'RunPod'
+            : 'Colab';
       showToast(
         fromStage === 'gen'
-          ? 'Promoted run to Colab Hero'
+          ? `Promoted run to ${promoteTarget} Hero`
           : fromStage === 'retopo'
             ? 'Re-bake queued'
             : 'Re-rig queued',
@@ -415,6 +421,7 @@
     </section>
 
     <InspectorPanel
+      {system}
       job={selectedJob}
       detail={selectedDetail}
       {editedLandmarks}

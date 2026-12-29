@@ -15,7 +15,7 @@ from typing import Any, Callable, Sequence
 from lib import config as cfg_mod
 from lib import manifest as manifest_mod
 from lib import paths
-from lib.remote import colab_cli, ssh_cuda
+from lib.remote import colab_cli, modal_cloud, ssh_cuda
 
 
 SubprocessRunner = Callable[..., subprocess.CompletedProcess[Any]]
@@ -91,6 +91,8 @@ def build_stage_command(
             "--seed",
             str(cfg.seed),
         ]
+        if cfg.compute == "modal":
+            cmd.extend(["--modal-gpu", cfg.modal_gpu])
         if cfg.low_vram:
             cmd.append("--low-vram")
         return cmd
@@ -138,6 +140,8 @@ def build_stage_command(
             "--colab-gpu",
             cfg.colab_gpu,
         ]
+        if cfg.rig_compute == "modal":
+            cmd.extend(["--modal-gpu", cfg.modal_gpu])
         if cfg.fingers:
             cmd.append("--fingers")
         if cfg.test_anim:
@@ -368,6 +372,35 @@ def _cmd_colab(argv: Sequence[str]) -> int:
     return 0 if res["active"] else 1
 
 
+def _cmd_modal(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="3dize modal", description="Deploy or inspect the Modal serverless GPU worker.")
+    parser.add_argument("action", choices=("deploy", "status"))
+    parser.add_argument("--gpu", choices=cfg_mod.VALID_MODAL_GPUS, default=None)
+    ns = parser.parse_args(argv)
+
+    cfg = cfg_mod.resolve_config({})
+    gpu = ns.gpu or cfg.modal.gpu
+    endpoint_url = os.environ.get("THREEDIZER_MODAL_ENDPOINT", "").strip() or cfg.modal.endpoint_url.strip()
+
+    if ns.action == "deploy":
+        try:
+            res = modal_cloud.deploy_worker(gpu=gpu, app_name=cfg.modal.app_name)
+        except Exception as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(res, indent=2))
+        return 0
+
+    res = modal_cloud.worker_status(
+        app_name=cfg.modal.app_name,
+        gpu=gpu,
+        endpoint_url=endpoint_url,
+        modal_bin=paths.find_modal_cli(),
+    )
+    print(json.dumps(res, indent=2))
+    return 0 if res["configured"] else 1
+
+
 def _cmd_runs(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="3dize runs", description="List recent 3dizer runs.")
     parser.add_argument("--limit", type=int, default=20)
@@ -434,6 +467,13 @@ def _cmd_doctor(argv: Sequence[str]) -> int:
     blender = paths.find_blender()
     uv = paths.find_uv()
     colab = paths.find_colab_cli()
+    modal_bin = paths.find_modal_cli()
+    modal_endpoint = os.environ.get("THREEDIZER_MODAL_ENDPOINT", "").strip() or cfg.modal.endpoint_url.strip()
+    modal_token = bool(os.environ.get("MODAL_TOKEN_ID", "").strip())
+    modal_ok = bool(modal_bin or modal_token or modal_endpoint)
+    runpod_key = bool(os.environ.get("RUNPOD_API_KEY", "").strip() or cfg.runpod.api_key.strip())
+    runpod_ep = os.environ.get("RUNPOD_ENDPOINT_ID", "").strip() or cfg.runpod.endpoint_id.strip()
+    runpod_ok = bool(runpod_key and runpod_ep)
     ssh_target = cfg.cuda_host.ssh.strip()
     ssh_ok = ssh_cuda.is_reachable(ssh_target) if (ssh_target and shutil.which("ssh")) else None
 
@@ -449,6 +489,19 @@ def _cmd_doctor(argv: Sequence[str]) -> int:
         "uv": {"path": uv, "ok": uv is not None},
         "blender": {"path": blender, "ok": blender is not None},
         "colab_cli": {"path": colab, "ok": colab is not None},
+        "modal": {
+            "cli": modal_bin,
+            "app_name": cfg.modal.app_name,
+            "gpu": cfg.modal.gpu,
+            "endpoint_url": modal_endpoint or None,
+            "token_env_present": modal_token,
+            "ok": modal_ok,
+        },
+        "runpod": {
+            "endpoint_id": runpod_ep or None,
+            "api_key_present": runpod_key,
+            "ok": runpod_ok,
+        },
         "cuda_host": {
             "ssh": ssh_target or None,
             "vram_gb": cfg.cuda_host.vram_gb,
@@ -472,6 +525,18 @@ def _cmd_doctor(argv: Sequence[str]) -> int:
     print(f"uv         : {_status(report['uv']['ok'])}  ({uv or 'not found'})")
     print(f"Blender    : {_status(report['blender']['ok'])}  ({blender or 'not found'})")
     print(f"colab CLI  : {_status(report['colab_cli']['ok'])}  ({colab or 'not found - optional'})")
+    modal_detail = (
+        f"endpoint={modal_endpoint}"
+        if modal_endpoint
+        else (modal_bin or ("MODAL_TOKEN_ID set" if modal_token else "not configured - optional"))
+    )
+    print(f"Modal      : {_status(report['modal']['ok'])}  ({modal_detail}, gpu={cfg.modal.gpu})")
+    runpod_detail = (
+        f"endpoint_id={runpod_ep}"
+        if runpod_ok
+        else "not configured - optional"
+    )
+    print(f"RunPod     : {_status(report['runpod']['ok'])}  ({runpod_detail})")
     print(f"Repo root  : {report['repo_root']}")
     print(f"Data dir   : {data_dir} ({'exists' if data_dir.exists() else 'will be created on run'})")
     print(f"Config     : {cfg_file} ({'found' if cfg_file.is_file() else 'using defaults'})")
@@ -501,6 +566,7 @@ def build_pipeline_parser() -> argparse.ArgumentParser:
     parser.add_argument("--compute", choices=cfg_mod.VALID_COMPUTE_CONFIG, default=None, help="Compute target for Stage 2")
     parser.add_argument("--rig-compute", choices=cfg_mod.VALID_COMPUTE_CONFIG, default=None, help="Compute target override for Stage 4 rigging")
     parser.add_argument("--colab-gpu", choices=cfg_mod.VALID_COLAB_GPUS, default=None, help="Google Colab GPU tier")
+    parser.add_argument("--modal-gpu", choices=cfg_mod.VALID_MODAL_GPUS, default=None, help="Modal serverless GPU tier")
     parser.add_argument("--faces", type=int, default=None, help="Target face count for retopology")
     parser.add_argument("--tex-size", type=int, default=None, help="Baked texture resolution (e.g. 1024, 2048, 4096)")
     parser.add_argument("--topology", choices=cfg_mod.VALID_TOPOLOGIES, default=None, help="Retopology mode")
@@ -530,6 +596,8 @@ def cli_main(argv: Sequence[str] | None = None) -> int:
             return _cmd_bootstrap(args[1:])
         if head == "colab":
             return _cmd_colab(args[1:])
+        if head == "modal":
+            return _cmd_modal(args[1:])
         if head == "runs":
             return _cmd_runs(args[1:])
         if head == "doctor":
@@ -552,6 +620,7 @@ def cli_main(argv: Sequence[str] | None = None) -> int:
         "compute": ns.compute,
         "rig_compute": ns.rig_compute,
         "colab_gpu": ns.colab_gpu,
+        "modal_gpu": ns.modal_gpu,
         "faces": ns.faces,
         "tex_size": ns.tex_size,
         "topology": ns.topology,

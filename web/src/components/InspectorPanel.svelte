@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { JobDetail, JobParams, JobSummary, LandmarksPayload } from '../lib/types';
+  import type { JobDetail, JobParams, JobSummary, LandmarksPayload, SystemInfo } from '../lib/types';
   import { formatBytes, formatMeter, formatNumber, formatPercent } from '../lib/format';
   import Icon from './Icon.svelte';
   import LandmarkEditor from './LandmarkEditor.svelte';
@@ -7,6 +7,7 @@
   const GODOT_DIR_STORAGE_KEY = '3dizer_godot_export_dir';
 
   let {
+    system = null,
     job,
     detail,
     editedLandmarks,
@@ -20,6 +21,7 @@
     onSelectLandmarkBone,
     onToggleLandmarksEditor,
   }: {
+    system?: SystemInfo | null;
     job: JobSummary | null;
     detail: JobDetail | null;
     editedLandmarks: LandmarksPayload | null;
@@ -33,6 +35,30 @@
     onSelectLandmarkBone: (boneName: string | null) => void;
     onToggleLandmarksEditor: (open: boolean) => void;
   } = $props();
+
+  const PROMOTE_TARGETS: Array<{ id: 'modal' | 'colab' | 'runpod'; label: string }> = [
+    { id: 'modal', label: 'Modal' },
+    { id: 'colab', label: 'Colab' },
+    { id: 'runpod', label: 'RunPod' },
+  ];
+
+  // Cloud promotion target
+  let promoteCompute = $state<'modal' | 'colab' | 'runpod'>('colab');
+  let promoteUserPicked = $state(false);
+
+  $effect(() => {
+    if (!promoteUserPicked && system) {
+      promoteCompute = system.modal_ok ? 'modal' : 'colab';
+    }
+  });
+
+  const promoteLabel = $derived(
+    promoteCompute === 'modal'
+      ? 'Promote to Modal Hero (L40S)'
+      : promoteCompute === 'runpod'
+        ? 'Promote to RunPod Hero'
+        : 'Promote to Colab Hero',
+  );
 
   // Retopo quick controls
   let retopoFaces = $state(5000);
@@ -268,10 +294,24 @@
         {/if}
       </section>
 
-      <!-- Promote to Colab Hero -->
+      <!-- Promote to cloud Hero -->
       <section class="ins-section">
         <div class="ins-section-head">
           <h3 class="ins-section-title">Promote quality</h3>
+        </div>
+        <div class="segmented" style="grid-template-columns: repeat(3, 1fr);">
+          {#each PROMOTE_TARGETS as target}
+            <button
+              type="button"
+              class:is-active={promoteCompute === target.id}
+              onclick={() => {
+                promoteCompute = target.id;
+                promoteUserPicked = true;
+              }}
+            >
+              {target.label}
+            </button>
+          {/each}
         </div>
         <button
           type="button"
@@ -279,16 +319,22 @@
           disabled={isJobRunning || busyAction !== null}
           onclick={() =>
             onResume('gen', {
-              compute: 'colab',
+              compute: promoteCompute,
               preset: 'hero',
+              modal_gpu: 'L40S',
               backend: 'hunyuan',
               faces: 15000,
               tex_size: 4096,
             })}
         >
           <Icon name="arrow-up-right" size={14} />
-          <span>{busyAction === 'gen' ? 'Queueing…' : 'Promote to Colab Hero'}</span>
+          <span>{busyAction === 'gen' ? 'Queueing…' : promoteLabel}</span>
         </button>
+        {#if promoteCompute === 'modal' && system && system.modal_ok === false}
+          <p class="setup-hint">Run: <code class="mono">3dize modal deploy</code></p>
+        {:else if promoteCompute === 'runpod' && system && system.runpod_ok === false}
+          <p class="setup-hint">Set <code class="mono">[runpod] endpoint_id &amp; api_key</code> in config.toml</p>
+        {/if}
       </section>
 
       <!-- Re-bake topology & textures -->
@@ -711,6 +757,16 @@
   .field-label {
     font-size: 11px;
     color: var(--text-muted);
+  }
+
+  .setup-hint {
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--text-muted);
+  }
+
+  .setup-hint code {
+    color: var(--text-secondary);
   }
 
   .check-row {

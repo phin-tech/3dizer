@@ -19,9 +19,10 @@ from lib import paths
 
 VALID_BACKENDS = ("hunyuan", "trellis", "triposg", "mock")
 VALID_PAINTERS = ("native", "hunyuan", "none")
-VALID_COMPUTES = ("mac", "cuda", "colab", "colab-drive")
+VALID_COMPUTES = ("mac", "modal", "colab", "colab-drive", "runpod", "cuda")
 VALID_COMPUTE_CONFIG = VALID_COMPUTES + ("auto",)
 VALID_COLAB_GPUS = ("L4", "A100", "H100")
+VALID_MODAL_GPUS = ("L4", "L40S", "A100", "H100")
 VALID_TOPOLOGIES = ("auto", "quads", "tris")
 VALID_RIGS = ("none", "humanoid", "quadruped", "auto")
 VALID_RIGGERS = ("auto", "template", "unirig")
@@ -45,6 +46,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "local_drive_dir": "",
         "session_name": "3dizer-warm",
     },
+    "modal": {
+        "app_name": "3dizer-worker",
+        "gpu": "L40S",
+        "endpoint_url": "",
+        "auth_token": "",
+    },
+    "runpod": {
+        "endpoint_id": "",
+        "api_key": "",
+        "timeout_s": 600,
+    },
 }
 
 
@@ -65,6 +77,21 @@ class ColabConfig:
 
 
 @dataclass
+class ModalConfig:
+    app_name: str = "3dizer-worker"
+    gpu: str = "L40S"
+    endpoint_url: str = ""
+    auth_token: str = ""
+
+
+@dataclass
+class RunpodConfig:
+    endpoint_id: str = ""
+    api_key: str = ""
+    timeout_s: int = 600
+
+
+@dataclass
 class ResolvedConfig:
     preset: str = "indie"
     backend: str = "hunyuan"
@@ -72,6 +99,7 @@ class ResolvedConfig:
     compute: str = "mac"
     rig_compute: str = "mac"
     colab_gpu: str = "L4"
+    modal_gpu: str = "L40S"
     faces: int = 5000
     tex_size: int = 2048
     topology: str = "auto"
@@ -94,6 +122,8 @@ class ResolvedConfig:
     default_compute: str = "mac"
     cuda_host: CudaHostConfig = field(default_factory=CudaHostConfig)
     colab: ColabConfig = field(default_factory=ColabConfig)
+    modal: ModalConfig = field(default_factory=ModalConfig)
+    runpod: RunpodConfig = field(default_factory=RunpodConfig)
     config_file: str | None = None
     preset_file: str | None = None
 
@@ -163,6 +193,8 @@ def resolve_config(
     # 1. Built-in defaults
     merged_cuda = dict(DEFAULT_CONFIG["cuda_host"])
     merged_colab = dict(DEFAULT_CONFIG["colab"])
+    merged_modal = dict(DEFAULT_CONFIG["modal"])
+    merged_runpod = dict(DEFAULT_CONFIG["runpod"])
     default_preset = str(DEFAULT_CONFIG["default_preset"])
     default_backend = str(DEFAULT_CONFIG["default_backend"])
     default_compute = str(DEFAULT_CONFIG["default_compute"])
@@ -184,6 +216,14 @@ def resolve_config(
     if isinstance(user_colab, dict):
         merged_colab.update(user_colab)
 
+    user_modal = user_cfg.get("modal")
+    if isinstance(user_modal, dict):
+        merged_modal.update(user_modal)
+
+    user_runpod = user_cfg.get("runpod")
+    if isinstance(user_runpod, dict):
+        merged_runpod.update(user_runpod)
+
     cuda_host = CudaHostConfig(
         ssh=str(merged_cuda.get("ssh", "")),
         remote_bin=str(merged_cuda.get("remote_bin", "~/.local/bin/3dize")),
@@ -196,6 +236,17 @@ def resolve_config(
         local_drive_dir=str(merged_colab.get("local_drive_dir", "")),
         session_name=str(merged_colab.get("session_name", "3dizer-warm")),
     )
+    modal = ModalConfig(
+        app_name=str(merged_modal.get("app_name", "3dizer-worker")),
+        gpu=str(merged_modal.get("gpu", "L40S")),
+        endpoint_url=str(merged_modal.get("endpoint_url", "")),
+        auth_token=str(merged_modal.get("auth_token", "")),
+    )
+    runpod = RunpodConfig(
+        endpoint_id=str(merged_runpod.get("endpoint_id", "")),
+        api_key=str(merged_runpod.get("api_key", "")),
+        timeout_s=int(merged_runpod.get("timeout_s", 600)),
+    )
 
     # Start with defaults/config baseline values
     values: dict[str, Any] = {
@@ -205,6 +256,7 @@ def resolve_config(
         "compute": _resolve_auto_compute(default_compute, cuda_host, colab),
         "rig_compute": None,
         "colab_gpu": colab.gpu,
+        "modal_gpu": modal.gpu,
         "faces": 5000,
         "tex_size": 2048,
         "topology": "auto",
@@ -273,6 +325,7 @@ def resolve_config(
         compute=str(values["compute"]),
         rig_compute=str(values["rig_compute"]),
         colab_gpu=str(values["colab_gpu"]),
+        modal_gpu=str(values["modal_gpu"]),
         faces=int(values["faces"]),
         tex_size=int(values["tex_size"]),
         topology=str(values["topology"]),
@@ -295,6 +348,8 @@ def resolve_config(
         default_compute=default_compute,
         cuda_host=cuda_host,
         colab=colab,
+        modal=modal,
+        runpod=runpod,
         config_file=str(used_cfg_path) if used_cfg_path else None,
         preset_file=str(preset_file),
     )

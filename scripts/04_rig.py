@@ -44,8 +44,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out-dir", required=True, help="Output directory (04_rig/)")
     parser.add_argument("--rig", required=True, choices=["humanoid", "quadruped", "auto"])
     parser.add_argument("--rigger", choices=["auto", "template", "unirig"], default="auto")
-    parser.add_argument("--compute", choices=["mac", "cuda", "colab", "colab-drive"], default="mac")
+    parser.add_argument("--compute", choices=["mac", "cuda", "colab", "colab-drive", "modal", "runpod"], default="mac")
     parser.add_argument("--colab-gpu", choices=["L4", "A100", "H100"], default="L4")
+    parser.add_argument("--modal-gpu", choices=["L4", "L40S", "A100", "H100"], default="L40S")
     parser.add_argument("--fingers", action="store_true", help="Include humanoid finger bones")
     parser.add_argument("--test-anim", action="store_true", help="Embed rig_test-loop animation")
     parser.add_argument("--landmarks", default=None, help="Optional user landmarks JSON overrides")
@@ -125,7 +126,7 @@ def _load_user_config() -> dict:
 
 
 def _dispatch_remote_unirig(args: argparse.Namespace, input_glb: Path, raw_out: Path) -> None:
-    """Delegate UniRig inference to lib.remote.{colab_cli,colab_drive,ssh_cuda}."""
+    """Delegate UniRig inference to lib.remote.{colab_cli,colab_drive,modal_cloud,runpod_serverless,ssh_cuda}."""
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
 
@@ -167,6 +168,39 @@ def _dispatch_remote_unirig(args: argparse.Namespace, input_glb: Path, raw_out: 
             args_dict=args_dict,
             out_dir=out_dir,
             config_drive_dir=str(colab_cfg.get("local_drive_dir", "")),
+            output_filename=out_name,
+        )
+        return
+
+    if args.compute == "modal":
+        from lib.remote import modal_cloud
+
+        modal_cfg = cfg.get("modal", {}) if isinstance(cfg.get("modal"), dict) else {}
+        modal_cloud.run_remote_stage(
+            stage_kind="rig",
+            input_files=input_files,
+            args_dict=args_dict,
+            out_dir=out_dir,
+            gpu=args.modal_gpu or str(modal_cfg.get("gpu", "L40S")),
+            app_name=str(modal_cfg.get("app_name", "3dizer-worker")),
+            endpoint_url=str(modal_cfg.get("endpoint_url", "")),
+            auth_token=str(modal_cfg.get("auth_token", "")),
+            output_filename=out_name,
+        )
+        return
+
+    if args.compute == "runpod":
+        from lib.remote import runpod_serverless
+
+        runpod_cfg = cfg.get("runpod", {}) if isinstance(cfg.get("runpod"), dict) else {}
+        runpod_serverless.run_remote_stage(
+            stage_kind="rig",
+            input_files=input_files,
+            args_dict=args_dict,
+            out_dir=out_dir,
+            endpoint_id=str(runpod_cfg.get("endpoint_id", "")),
+            api_key=str(runpod_cfg.get("api_key", "")),
+            timeout_s=int(runpod_cfg.get("timeout_s", 600)),
             output_filename=out_name,
         )
         return
@@ -246,7 +280,7 @@ def _run_unirig_pipeline(args: argparse.Namespace, blender_bin: str, out_dir: Pa
     raw_out = out_dir / "unirig_raw.glb"
 
     on_remote = os.environ.get("THREEDIZER_ON_REMOTE") == "1"
-    if args.compute in {"colab", "colab-drive", "cuda"} and not on_remote:
+    if args.compute in {"colab", "colab-drive", "modal", "runpod", "cuda"} and not on_remote:
         _dispatch_remote_unirig(args, input_glb, raw_out)
     else:
         _run_local_unirig(input_glb, raw_out)

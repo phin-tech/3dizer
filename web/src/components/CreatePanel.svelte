@@ -19,9 +19,18 @@
 
   const COMPUTE_LABELS: Record<string, string> = {
     mac: 'Mac mini local',
+    modal: 'Modal serverless',
+    runpod: 'RunPod serverless',
     colab: 'Colab CLI',
     'colab-drive': 'Colab Drive queue',
     cuda: 'RTX 4070 CUDA',
+  };
+
+  const MODAL_GPU_LABELS: Record<string, string> = {
+    L4: 'L4 · 24 GB',
+    L40S: 'L40S · 48 GB',
+    A100: 'A100 · 80 GB',
+    H100: 'H100 · 80 GB',
   };
 
   const RIG_LABELS: Record<string, string> = {
@@ -65,6 +74,7 @@
   let backend = $state('hunyuan');
   let compute = $state('mac');
   let colabGpu = $state('L4');
+  let modalGpu = $state('L40S');
   let rig = $state('none');
   let testAnim = $state(true);
   let fingers = $state(false);
@@ -82,10 +92,13 @@
   const computeOptions = $derived(
     system?.options?.computes?.length
       ? system.options.computes
-      : ['mac', 'colab', 'colab-drive', 'cuda'],
+      : ['mac', 'modal', 'colab', 'colab-drive', 'runpod', 'cuda'],
   );
   const colabGpuOptions = $derived(
     system?.options?.colab_gpus?.length ? system.options.colab_gpus : ['L4', 'A100', 'H100'],
+  );
+  const modalGpuOptions = $derived(
+    system?.options?.modal_gpus?.length ? system.options.modal_gpus : ['L4', 'L40S', 'A100', 'H100'],
   );
   const rigOptions = $derived(
     system?.options?.rigs?.length ? system.options.rigs : ['none', 'humanoid', 'quadruped', 'auto'],
@@ -204,6 +217,7 @@
       backend,
       compute,
       colab_gpu: colabGpu,
+      ...(compute === 'modal' ? { modal_gpu: modalGpu } : {}),
       faces: Number(faces) || 5000,
       tex_size: Number(texSize) || 2048,
       rig,
@@ -351,6 +365,24 @@
           {/each}
         </select>
       </label>
+
+      {#if compute === 'modal'}
+        <label class="field-block">
+          <span class="field-label">Modal GPU</span>
+          <select class="field-select tabular" bind:value={modalGpu}>
+            {#each modalGpuOptions as opt}
+              <option value={opt}>{MODAL_GPU_LABELS[opt] || opt}</option>
+            {/each}
+          </select>
+        </label>
+        {#if system && system.modal_ok === false}
+          <p class="setup-hint">Run: <code class="mono">3dize modal deploy</code></p>
+        {/if}
+      {/if}
+
+      {#if compute === 'runpod' && system && system.runpod_ok === false}
+        <p class="setup-hint">Set <code class="mono">[runpod] endpoint_id &amp; api_key</code> in config.toml</p>
+      {/if}
 
       {#if compute === 'colab'}
         <label class="field-block">
@@ -533,6 +565,16 @@
   .drop-error {
     font-size: 11px;
     color: #e49797;
+  }
+
+  .setup-hint {
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--text-muted);
+  }
+
+  .setup-hint code {
+    color: var(--text-secondary);
   }
 
   .file-list {
